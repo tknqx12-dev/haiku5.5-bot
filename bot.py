@@ -72,7 +72,6 @@ DAILY_LIMIT = int(os.getenv("DAILY_LIMIT", "199"))
 histories = {}
 usage = {}
 user_modes = {}
-wiki_cache = OrderedDict()
 last_msg_time = {}
 
 # ===== 5. CACHE TAVILY 1 TIẾNG =====
