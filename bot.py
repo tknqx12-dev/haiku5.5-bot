@@ -337,9 +337,6 @@ def extract_pdf_text(file_bytes):
         print("Lỗi đọc PDF:", e)
         return ""
 
-@bot.message_handler(commands=['myid'])
-def myid(message):
-    bot.reply_to(message, f"ID của m là: {message.from_user.id}\nCopy cái này bỏ vào Railway Variables ADMIN_ID")
 
 @bot.message_handler(commands=['start', 'help'])
 def start(message):
