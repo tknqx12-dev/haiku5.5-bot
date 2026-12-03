@@ -127,30 +127,29 @@ def ask_gemini(prompt, system, format_note):
         ("v1beta", "gemini-2.0-flash-lite"),
         ("v1beta", "gemini-flash-latest"),
     ]
-    last_status = 0
-    for ver, m in models:
-        try:
-            url = f"https://generativelanguage.googleapis.com/{ver}/models/{m}:generateContent?key={GEMINI_KEY}"
-            data = {
-                "system_instruction": {"parts": [{"text": system + format_note}]},
-                "contents": [{"parts": [{"text": prompt}]}]
-            }
-            r = requests.post(url, json=data, timeout=60)
-            print(f"Model {ver}/{m} status:", r.status_code)
-            last_status = r.status_code
-            if r.status_code == 200:
-                return r.json()["candidates"][0]["content"]["parts"][0]["text"], None
-            if r.status_code == 429:
-                print("Bị 429, đợi 60s...")
-                time.sleep(60)
-                r2 = requests.post(url, json=data, timeout=60)
-                print(f"Retry {ver}/{m} status:", r2.status_code)
-                if r2.status_code == 200:
-                    return r2.json()["candidates"][0]["content"]["parts"][0]["text"], None
+    # MỚI: Bị 429 là chuyển con khác ngay, không đợi 60s
+    # Chỉ khi cả 4 con đều 429 mới đợi 60s rồi thử lại vòng 2
+    for attempt in range(2):
+        for ver, m in models:
+            try:
+                url = f"https://generativelanguage.googleapis.com/{ver}/models/{m}:generateContent?key={GEMINI_KEY}"
+                data = {
+                    "system_instruction": {"parts": [{"text": system + format_note}]},
+                    "contents": [{"parts": [{"text": prompt}]}]
+                }
+                r = requests.post(url, json=data, timeout=60)
+                print(f"Model {ver}/{m} status:", r.status_code)
+                if r.status_code == 200:
+                    return r.json()["candidates"][0]["content"]["parts"][0]["text"], None
+                if r.status_code == 429:
+                    print(f"Con {m} bị 429, chuyển sang con khác ngay, không đợi")
+                    continue
+            except Exception as e:
+                print(f"Lỗi model {ver}/{m}:", e)
                 continue
-        except Exception as e:
-            print(f"Lỗi model {ver}/{m}:", e)
-            continue
+        if attempt == 0:
+            print("Cả 4 con đều 429, đợi 60s rồi thử lại")
+            time.sleep(60)
     return None, "busy"
 
 @bot.message_handler(commands=['start', 'help'])
