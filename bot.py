@@ -1,4 +1,5 @@
 import os
+import re
 from datetime import date
 import telebot
 import requests
@@ -9,6 +10,8 @@ load_dotenv()
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
 
 SYSTEM = """Bạn là trợ lý học thuật cao cấp cho luận văn thạc sỹ, chuyên cho 4 ngành: Kinh tế, Quản trị, Marketing, Công nghệ. Luôn trả lời bằng tiếng Việt học thuật, trang trọng, chính xác, không slang.
+QUAN TRỌNG VỀ ĐỊNH DẠNG: Tuyệt đối KHÔNG dùng Markdown. Không dùng **, __, #, ##, ###, *, -, ---. Không in đậm, không tiêu đề Markdown.
+Chỉ dùng văn bản thuần: mỗi mục ghi dạng 1. Tên mục, 2. Tên mục, xuống dòng, gạch đầu dòng dùng dấu •, đoạn văn cách nhau bằng 1 dòng trống.
 Cấu trúc: Đặt vấn đề -> Cơ sở lý luận -> Mô hình / Giả thuyết -> Phương pháp -> Phân tích -> Đánh giá phê phán -> Kết luận, Hàm ý quản trị và Hạn chế nghiên cứu.
 Dùng thuật ngữ chuyên môn chính xác, định nghĩa khái niệm khi nhắc lần đầu. Trích dẫn theo APA (Tác giả, năm). Không bịa tài liệu. Nếu không chắc, nói rõ cần kiểm chứng.
 Theo ngành:
@@ -35,11 +38,22 @@ def check_limit(user_id):
     usage[user_id] = u
     return True
 
+def clean_text(text):
+    # Xóa hết Markdown còn sót
+    text = re.sub(r'\*\*(.*?)\*\*', r'\1', text)
+    text = re.sub(r'__(.*?)__', r'\1', text)
+    text = re.sub(r'#{1,6}\s*', '', text)
+    text = re.sub(r'^\s*[\*\-]\s+', '• ', text, flags=re.MULTILINE)
+    text = text.replace('***', '').replace('___', '').replace('---', '')
+    text = text.replace('*', '').replace('`', '')
+    # Xóa dòng trống thừa
+    text = re.sub(r'\n{3,}', '\n\n', text)
+    return text.strip()
+
 def split_text(text, limit=4000):
     return [text[i:i+limit] for i in range(0, len(text), limit)]
 
 def ask_gemini(prompt):
-    # Thử v1 trước, v1beta sau, model mới trước, model cũ sau
     for ver in ["v1", "v1beta"]:
         for m in ["gemini-3-flash-preview", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]:
             try:
@@ -52,9 +66,6 @@ def ask_gemini(prompt):
                 print(f"Model {ver}/{m} status:", r.status_code)
                 if r.status_code == 200:
                     return r.json()["candidates"][0]["content"]["parts"][0]["text"]
-                else:
-                    print(f"Lỗi {ver}/{m}:", r.text[:500])
-                    continue
             except Exception as e:
                 print(f"Lỗi model {ver}/{m}:", e)
                 continue
@@ -84,6 +95,7 @@ def handle(message):
     if not answer:
         bot.reply_to(message, "Bot đang lag, đợi 1-2 phút chat lại.")
         return
+    answer = clean_text(answer)
     history.append(f"Bot: {answer}")
     histories[chat_id] = history[-12:]
     for chunk in split_text(answer):
