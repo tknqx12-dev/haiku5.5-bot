@@ -10,7 +10,7 @@ load_dotenv()
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
 
 SYSTEM = """Bạn là trợ lý học thuật cao cấp cho luận văn thạc sỹ, chuyên cho 4 ngành: Kinh tế, Quản trị, Marketing, Công nghệ. Luôn trả lời bằng tiếng Việt học thuật, trang trọng, chính xác, không slang.
-QUAN TRỌNG VỀ ĐỊNH DẠNG: Tuyệt đối KHÔNG dùng Markdown. Không dùng **, __, #, ##, ###, *, -, ---. Không in đậm, không tiêu đề Markdown.
+QUAN TRỌNG VỀ ĐỊNH DẠNG: Tuyệt đối KHÔNG dùng Markdown. Không dùng **, ***, __, #, ##, ###, ####, *, -, ---, `. Không in đậm, không tiêu đề Markdown.
 Chỉ dùng văn bản thuần: mỗi mục ghi dạng 1. Tên mục, 2. Tên mục, xuống dòng, gạch đầu dòng dùng dấu •, đoạn văn cách nhau bằng 1 dòng trống.
 Cấu trúc: Đặt vấn đề -> Cơ sở lý luận -> Mô hình / Giả thuyết -> Phương pháp -> Phân tích -> Đánh giá phê phán -> Kết luận, Hàm ý quản trị và Hạn chế nghiên cứu.
 Dùng thuật ngữ chuyên môn chính xác, định nghĩa khái niệm khi nhắc lần đầu. Trích dẫn theo APA (Tác giả, năm). Không bịa tài liệu. Nếu không chắc, nói rõ cần kiểm chứng.
@@ -39,15 +39,25 @@ def check_limit(user_id):
     return True
 
 def clean_text(text):
-    # Xóa hết Markdown còn sót
-    text = re.sub(r'\*\*(.*?)\*\*', r'\1', text)
-    text = re.sub(r'__(.*?)__', r'\1', text)
-    text = re.sub(r'#{1,6}\s*', '', text)
-    text = re.sub(r'^\s*[\*\-]\s+', '• ', text, flags=re.MULTILINE)
-    text = text.replace('***', '').replace('___', '').replace('---', '')
-    text = text.replace('*', '').replace('`', '')
+    # Xóa tất cả ký tự Markdown ở bất kỳ chỗ nào, bao nhiêu cái cũng xóa
+    # ###, ####, #####, **, ***, __, ``, ~~
+    text = re.sub(r'[#\*`_~]+', '', text)
+    # Xóa dòng chỉ toàn - = _
+    lines = []
+    for line in text.split("\n"):
+        s = line.strip()
+        if s in ["---", "___", "***", "==", "--", "••"]:
+            continue
+        if s.startswith("- "):
+            s = "• " + s[2:].strip()
+        elif s.startswith("• "):
+            pass
+        # Dòng bắt đầu bằng số + . giữ nguyên
+        lines.append(s)
+    text = "\n".join(lines)
     # Xóa dòng trống thừa
-    text = re.sub(r'\n{3,}', '\n\n', text)
+    while "\n\n\n" in text:
+        text = text.replace("\n\n\n", "\n\n")
     return text.strip()
 
 def split_text(text, limit=4000):
@@ -86,12 +96,23 @@ def handle(message):
         bot.reply_to(message, "Hết lượt hôm nay rồi, mai quay lại.")
         return
     chat_id = message.chat.id
+    # Báo đang suy nghĩ
+    try:
+        bot.send_chat_action(chat_id, 'typing')
+    except:
+        pass
+    thinking = bot.reply_to(message, "Đang suy nghĩ...")
     history = histories.get(chat_id, [])
     history.append(f"Người dùng: {message.text or ''}")
     history = history[-12:]
     histories[chat_id] = history
     prompt = "\n".join(history)
     answer = ask_gemini(prompt)
+    # Xóa tin Đang suy nghĩ
+    try:
+        bot.delete_message(chat_id, thinking.message_id)
+    except:
+        pass
     if not answer:
         bot.reply_to(message, "Bot đang lag, đợi 1-2 phút chat lại.")
         return
