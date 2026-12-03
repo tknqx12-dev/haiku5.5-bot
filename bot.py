@@ -1,7 +1,7 @@
 import os
 from datetime import date
 import telebot
-from duckduckgo_ai_chat import DuckAIChat
+from duckai import DuckAI
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -9,7 +9,7 @@ load_dotenv()
 bot = telebot.TeleBot(os.getenv("TELEGRAM_BOT_TOKEN"))
 
 ALLOWED_IDS = set(int(x) for x in os.getenv("ALLOWED_IDS", "").split(",") if x.strip())
-DAILY_LIMIT = int(os.getenv("DAILY_LIMIT", "50"))
+DAILY_LIMIT = int(os.getenv("DAILY_LIMIT", "150"))
 MODEL = os.getenv("MODEL", "claude-haiku-5-5")
 
 histories = {}
@@ -30,9 +30,11 @@ def split_text(text, limit=4000):
     return [text[i:i+limit] for i in range(0, len(text), limit)]
 
 def ask_duckai(history):
-    client = DuckAIChat(model=MODEL)
     last_msg = history[-1]["content"]
-    return client.chat(last_msg)
+    try:
+        return DuckAI().chat(last_msg, model=MODEL)
+    except Exception:
+        return DuckAI().chat(last_msg, model="claude-3-haiku")
 
 @bot.message_handler(commands=['myid'])
 def myid(message):
