@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
+
 SYSTEM = """Bạn là trợ lý học thuật cao cấp cho luận văn thạc sỹ, chuyên cho 4 ngành: Kinh tế, Quản trị, Marketing, Công nghệ. Luôn trả lời bằng tiếng Việt học thuật, trang trọng, chính xác, không slang.
 Cấu trúc: Đặt vấn đề -> Cơ sở lý luận -> Mô hình / Giả thuyết -> Phương pháp -> Phân tích -> Đánh giá phê phán -> Kết luận, Hàm ý quản trị và Hạn chế nghiên cứu.
 Dùng thuật ngữ chuyên môn chính xác, định nghĩa khái niệm khi nhắc lần đầu. Trích dẫn theo APA (Tác giả, năm). Không bịa tài liệu. Nếu không chắc, nói rõ cần kiểm chứng.
@@ -38,20 +39,25 @@ def split_text(text, limit=4000):
     return [text[i:i+limit] for i in range(0, len(text), limit)]
 
 def ask_gemini(prompt):
-    for m in ["gemini-2.0-flash", "gemini-2.5-flash", "gemini-1.5-flash"]:
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={GEMINI_KEY}"
-            data = {
-                "system_instruction": {"parts": [{"text": SYSTEM}]},
-                "contents": [{"parts": [{"text": prompt}]}]
-            }
-            r = requests.post(url, json=data, timeout=60)
-            print(f"Model {m} status:", r.status_code)
-            if r.status_code == 200:
-                return r.json()["candidates"][0]["content"]["parts"][0]["text"]
-        except Exception as e:
-            print(f"Lỗi model {m}:", e)
-            continue
+    # Thử v1 trước, v1beta sau, model mới trước, model cũ sau
+    for ver in ["v1", "v1beta"]:
+        for m in ["gemini-3-flash-preview", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]:
+            try:
+                url = f"https://generativelanguage.googleapis.com/{ver}/models/{m}:generateContent?key={GEMINI_KEY}"
+                data = {
+                    "system_instruction": {"parts": [{"text": SYSTEM}]},
+                    "contents": [{"parts": [{"text": prompt}]}]
+                }
+                r = requests.post(url, json=data, timeout=60)
+                print(f"Model {ver}/{m} status:", r.status_code)
+                if r.status_code == 200:
+                    return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                else:
+                    print(f"Lỗi {ver}/{m}:", r.text[:500])
+                    continue
+            except Exception as e:
+                print(f"Lỗi model {ver}/{m}:", e)
+                continue
     return None
 
 @bot.message_handler(commands=['start', 'help'])
@@ -84,4 +90,4 @@ def handle(message):
         bot.reply_to(message, chunk)
 
 print("Bot đang chạy...")
-bot.infinity_polling()
+bot.infinity_polling(skip_pending=True)
