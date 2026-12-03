@@ -276,7 +276,7 @@ def ask_groq(prompt, system, format_note):
     if not GROQ_KEY:
         print("Chưa có GROQ_API_KEY")
         return None
-    for model in ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"]:
+    for model in ["openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"]:
         try:
             url = "https://api.groq.com/openai/v1/chat/completions"
             headers = {"Authorization": f"Bearer {GROQ_KEY}", "Content-Type": "application/json"}
