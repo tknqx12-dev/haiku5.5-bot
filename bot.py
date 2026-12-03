@@ -45,7 +45,7 @@ def start(message):
     if message.from_user.id not in ALLOWED_IDS:
         bot.reply_to(message, "Bot riêng, gửi /myid để lấy ID xin add.")
         return
-    bot.reply_to(message, f"Bot Haiku 5.5 free qua duck.ai, online 24/7.\nMỗi người {DAILY_LIMIT} tin/ngày.\n/reset để xóa trí nhớ.")
+    bot.reply_to(message, f"Bot Panama, online 24/7.\nMỗi người {DAILY_LIMIT} tin/ngày.\n/reset để xóa trí nhớ.")
 
 @bot.message_handler(commands=['reset'])
 def reset(message):
