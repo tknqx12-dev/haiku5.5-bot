@@ -1,0 +1,3 @@
+pyTelegramBotAPI
+duckduckgo-ai-chat
+python-dotenv
