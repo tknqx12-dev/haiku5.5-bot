@@ -39,9 +39,9 @@ Theo ngành:
 4. CÔNG NGHỆ: TAM/UTAUT, chuyển đổi số, AI, dữ liệu lớn.
 """
 
-# Định dạng riêng cho từng nhánh
-FORMAT_SIMPLE = "\n\nQUAN TRỌNG: Tuyệt đối KHÔNG dùng Markdown, KHÔNG dùng **, ***, __, #, ##, ###, *, -, ---, `. KHÔNG đánh số 1,2,3,4. Chỉ dùng văn bản thuần."
-FORMAT_ACADEMIC = "\n\nQUAN TRỌNG: BẮT BUỘC giữ đánh số 1. 2. 3. 4. 5. 6. 7. cho các mục. Tuyệt đối KHÔNG dùng Markdown, KHÔNG dùng **, ***, __, #, ##, ###, *, -, ---, `. Chỉ dùng văn bản thuần + đánh số."
+# Định dạng riêng, KHÔNG nhắc tên model trong tin nhắn cho người dùng
+FORMAT_SIMPLE = "\n\nQUAN TRỌNG: Tuyệt đối KHÔNG dùng Markdown, KHÔNG dùng **, ***, __, #, ##, ###, *, -, ---, `. KHÔNG đánh số 1,2,3,4. Chỉ dùng văn bản thuần. KHÔNG được nhắc tên model, tên AI, tên công ty AI trong câu trả lời."
+FORMAT_ACADEMIC = "\n\nQUAN TRỌNG: BẮT BUỘC giữ đánh số 1. 2. 3. 4. 5. 6. 7. cho các mục. Tuyệt đối KHÔNG dùng Markdown, KHÔNG dùng **, ***, __, #, ##, ###, *, -, ---, `. Chỉ dùng văn bản thuần + đánh số. KHÔNG được nhắc tên model, tên AI, tên công ty AI trong câu trả lời."
 
 ACADEMIC_KEYWORDS = ["luận văn", "thạc sỹ", "thạc sĩ", "ngành:", "khung lý thuyết", "phân tích học thuật", "apa", "cơ sở lý luận", "mô hình nghiên cứu", "giả thuyết", "hàm ý quản trị"]
 
@@ -62,8 +62,7 @@ def check_limit(user_id):
     usage[user_id] = u
     return True
 
-def clean_text(text, is_academic=False):
-    # Xóa Markdown nhưng GIỮ LẠI số 1. 2. 3.
+def clean_text(text):
     text = re.sub(r'[#\*`_~]+', '', text)
     lines = []
     for line in text.split("\n"):
@@ -76,6 +75,8 @@ def clean_text(text, is_academic=False):
     text = "\n".join(lines)
     while "\n\n\n" in text:
         text = text.replace("\n\n\n", "\n\n")
+    # Giấu tên model nếu Gemini lỡ nhắc trong câu trả lời
+    text = text.replace("Gemini", "Panama").replace("gemini", "Panama").replace("Google", "Panama").replace("OpenAI", "Panama").replace("ChatGPT", "Panama").replace("Claude", "Panama")
     return text.strip()
 
 def split_text(text, limit=3500):
@@ -134,6 +135,7 @@ def ask_gemini(prompt, system, format_note):
                 "contents": [{"parts": [{"text": prompt}]}]
             }
             r = requests.post(url, json=data, timeout=60)
+            # Chỉ in ra Log cho m coi, không gửi cho người dùng
             print(f"Model {ver}/{m} status:", r.status_code)
             last_status = r.status_code
             if r.status_code == 200:
@@ -149,15 +151,8 @@ def ask_gemini(prompt, system, format_note):
         except Exception as e:
             print(f"Lỗi model {ver}/{m}:", e)
             continue
-    if last_status == 429:
-        return None, "Hết lượt free trong 1 phút (429), đợi 1 phút rồi gửi lại"
-    if last_status == 403:
-        return None, "Key bị khóa / chưa bật API (403)"
-    if last_status == 404:
-        return None, "Google đổi tên model (404)"
-    if last_status == 400:
-        return None, "Key sai (400)"
-    return None, f"Lỗi Gemini {last_status}"
+    # Trả về lỗi chung, không nhắc tên model, không nhắc số lỗi cho người dùng
+    return None, "busy"
 
 @bot.message_handler(commands=['start', 'help'])
 def start(message):
@@ -227,10 +222,10 @@ def handle(message):
         pass
 
     if not answer:
-        bot.reply_to(message, f"Bot lỗi: {err}")
+        # Tin nhắn cho người dùng: giấu hết, không nhắc Gemini, không nhắc số lỗi
+        bot.reply_to(message, "Bot đang bận, đợi 1 phút gửi lại nhé.")
         return
-    is_academic = (mode_name.startswith("academic"))
-    answer = clean_text(answer, is_academic)
+    answer = clean_text(answer)
     history.append(f"Bot: {answer}")
     histories[chat_id] = history[-6:]
     for chunk in split_text(answer):
