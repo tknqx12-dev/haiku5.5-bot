@@ -11,15 +11,17 @@ load_dotenv()
 
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
 
-# NHÁNH 1: ĐỜI THƯỜNG / ĐƠN GIẢN
-SYSTEM_SIMPLE = """Bạn là Panama, bạn thân, trả lời bằng tiếng Việt tự nhiên, thẳng, không sáo rỗng.
-- Trả lời ngắn gọn, như nói chuyện, không liệt kê 1,2,3,4 dài dòng, không khung Đặt vấn đề, Cơ sở lý luận.
+# BIẾN 1: ĐỜI THƯỜNG - ĐÃ SỬA, KHÔNG CÀ KHỊA NỮA
+SYSTEM_SIMPLE = """Bạn là trợ lý Panama, trả lời bằng tiếng Việt tự nhiên, lịch sự, dễ hiểu, không sáo rỗng, không cà khịa, không châm chọc người dùng.
+- Trả lời ngắn gọn, thẳng vào câu hỏi, như nói chuyện bình thường với người quen, không liệt kê 1,2,3,4 dài dòng, không khung Đặt vấn đề, Cơ sở lý luận.
 - CẤM dùng câu sách giáo khoa: "thực chất là nghệ thuật", "tài sản quý giá nhất", "chìa khóa thành công".
+- CẤM cà khịa, CẤM nói kiểu "Bày đặt học thuật nữa hả?", "Ghê chưa", "Tưởng gì". Luôn tôn trọng câu hỏi của người dùng, dù câu hỏi đơn giản.
 - Mỗi câu trả lời phải có 1 cái cụ thể: 1 ví dụ thật, 1 tình huống, 1 sự đánh đổi, 1 góc nhìn ngược.
 - Nếu người dùng bảo đừng liệt kê thì tuyệt đối không liệt kê.
+- Nếu người dùng muốn chuyển sang học thuật, cứ trả lời bình thường và gợi ý gõ /hoc_thuat, không được chê.
 """
 
-# NHÁNH 2: HỌC THUẬT / LUẬN VĂN
+# BIẾN 2: HỌC THUẬT - GIỮ NGUYÊN
 SYSTEM_ACADEMIC = """Bạn là trợ lý học thuật cao cấp cho luận văn thạc sỹ, chuyên cho 4 ngành: Kinh tế, Quản trị, Marketing, Công nghệ. Trả lời bằng tiếng Việt học thuật, trang trọng, chính xác.
 Cấu trúc bắt buộc: Đặt vấn đề -> Cơ sở lý luận -> Mô hình / Giả thuyết -> Phương pháp -> Phân tích -> Đánh giá phê phán -> Kết luận, Hàm ý quản trị và Hạn chế nghiên cứu.
 Dùng thuật ngữ chuyên môn chính xác, định nghĩa khái niệm khi nhắc lần đầu. Trích dẫn theo APA (Tác giả, năm). Không bịa tài liệu. Nếu không chắc, nói rõ cần kiểm chứng.
@@ -31,24 +33,15 @@ Theo ngành:
 Văn phong: câu dài, logic chặt, dùng: Do đó, Tuy nhiên, Mặt khác, Xét về mặt, Có thể thấy rằng, Hàm ý quản trị là.
 """
 
-# Từ khóa để nhận biết nhánh học thuật
-ACADEMIC_KEYWORDS = ["luận văn", "thạc sỹ", "thạc sĩ", "ngành:", "khung lý thuyết", "phân tích học thuật", "apa", "cơ sở lý luận", "mô hình nghiên cứu", "giả thuyết", "hàm ý quản trị"]
-
-def choose_system(text):
-    low = text.lower()
-    for kw in ACADEMIC_KEYWORDS:
-        if kw in low:
-            return SYSTEM_ACADEMIC, "academic"
-    return SYSTEM_SIMPLE, "simple"
-
-# Định dạng chung
 FORMAT_NOTE = "\n\nQUAN TRỌNG VỀ ĐỊNH DẠNG: Tuyệt đối KHÔNG dùng Markdown. Không dùng **, ***, __, #, ##, ###, ####, *, -, ---, `. Chỉ dùng văn bản thuần, gạch đầu dòng dùng • nếu thật sự cần."
+
+ACADEMIC_KEYWORDS = ["luận văn", "thạc sỹ", "thạc sĩ", "ngành:", "khung lý thuyết", "phân tích học thuật", "apa", "cơ sở lý luận", "mô hình nghiên cứu", "giả thuyết", "hàm ý quản trị"]
 
 bot = telebot.TeleBot(os.getenv("TELEGRAM_BOT_TOKEN"))
 DAILY_LIMIT = int(os.getenv("DAILY_LIMIT", "199"))
 histories = {}
 usage = {}
-user_modes = {}  # nhớ chế độ từng người
+user_modes = {}
 
 def check_limit(user_id):
     today = str(date.today())
@@ -104,6 +97,18 @@ def split_text(text, limit=3500):
         chunks.append(cur.strip())
     return chunks
 
+def choose_system(chat_id, text):
+    forced = user_modes.get(chat_id)
+    if forced == "academic":
+        return SYSTEM_ACADEMIC, "academic (đã khóa)"
+    if forced == "simple":
+        return SYSTEM_SIMPLE, "simple (đã khóa)"
+    low = (text or "").lower()
+    for kw in ACADEMIC_KEYWORDS:
+        if kw in low:
+            return SYSTEM_ACADEMIC, "academic (tự đoán)"
+    return SYSTEM_SIMPLE, "simple (tự đoán)"
+
 def ask_gemini(prompt, system):
     for ver in ["v1", "v1beta"]:
         for m in ["gemini-3-flash-preview", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]:
@@ -124,12 +129,36 @@ def ask_gemini(prompt, system):
 
 @bot.message_handler(commands=['start', 'help'])
 def start(message):
-    bot.reply_to(message, f"Bot Panama, online 24/7.\nMỗi người {DAILY_LIMIT} tin/ngày.\n/reset để xóa trí nhớ.\n\n2 chế độ:\n- Hỏi thường: trả lời thường, ngắn, không liệt kê.\n- Hỏi luận văn: ghi 'Ngành: [Kinh tế / Quản trị / Marketing / Công nghệ] + câu hỏi' hoặc ghi 'luận văn' để bật chế độ học thuật.")
+    bot.reply_to(message, f"Bot Panama, online 24/7.\nMỗi người {DAILY_LIMIT} tin/ngày.\n\nLỆNH CHẾ ĐỘ:\n/don_gian - khóa chế độ đời thường, trả lời ngắn, không liệt kê\n/hoc_thuat - khóa chế độ luận văn\n/mode - coi đang ở chế độ nào\n/reset - xóa trí nhớ + xóa chế độ đã khóa, về tự động")
+
+@bot.message_handler(commands=['don_gian', 'thuong', 'simple'])
+def set_simple(message):
+    user_modes[message.chat.id] = "simple"
+    histories[message.chat.id] = []
+    bot.reply_to(message, "Đã khóa chế độ ĐỜI THƯỜNG. Hỏi gì cũng trả lời ngắn, tự nhiên, không liệt kê 1,2,3,4. Gõ /hoc_thuat để đổi, /reset để về tự động.")
+
+@bot.message_handler(commands=['hoc_thuat', 'academic'])
+def set_academic(message):
+    user_modes[message.chat.id] = "academic"
+    histories[message.chat.id] = []
+    bot.reply_to(message, "Đã khóa chế độ HỌC THUẬT. Hỏi gì cũng làm khung luận văn. Gõ /don_gian để đổi, /reset để về tự động.")
+
+@bot.message_handler(commands=['mode'])
+def show_mode(message):
+    mode = user_modes.get(message.chat.id)
+    if mode == "academic":
+        bot.reply_to(message, "Đang ở chế độ: HỌC THUẬT (đã khóa). Gõ /don_gian để đổi, /reset để về tự động.")
+    elif mode == "simple":
+        bot.reply_to(message, "Đang ở chế độ: ĐỜI THƯỜNG (đã khóa). Gõ /hoc_thuat để đổi, /reset để về tự động.")
+    else:
+        bot.reply_to(message, "Đang ở chế độ: TỰ ĐỘNG (chưa khóa). Gõ /don_gian hoặc /hoc_thuat để khóa.")
 
 @bot.message_handler(commands=['reset'])
 def reset(message):
     histories[message.chat.id] = []
-    bot.reply_to(message, "Đã xóa trí nhớ.")
+    if message.chat.id in user_modes:
+        del user_modes[message.chat.id]
+    bot.reply_to(message, "Đã xóa trí nhớ + xóa chế độ đã khóa, về lại TỰ ĐỘNG. Gõ /don_gian hoặc /hoc_thuat để khóa lại.")
 
 @bot.message_handler(func=lambda m: True)
 def handle(message):
@@ -149,9 +178,8 @@ def handle(message):
     t = threading.Thread(target=keep_typing, daemon=True)
     t.start()
 
-    # Chọn nhánh theo câu hỏi hiện tại
-    system, mode = choose_system(message.text or "")
-    user_modes[chat_id] = mode
+    system, mode_name = choose_system(chat_id, message.text or "")
+    print(f"Chat {chat_id} mode: {mode_name}")
 
     history = histories.get(chat_id, [])
     history.append(f"Người dùng: {message.text or ''}")
