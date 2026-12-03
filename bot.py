@@ -95,10 +95,13 @@ def clean_html(s):
     s = re.sub(r'<[^>]+>', '', s)
     return s.strip()
 
+wiki_cache = {}  # {query: (timestamp, result)}
+
 def search_wikipedia(query):
     if query in wiki_cache:
-        wiki_cache.move_to_end(query)
-        return wiki_cache[query]
+        ts, result = wiki_cache[query]
+        if time.time() - ts < 3600:
+            return result
     try:
         url = "https://vi.wikipedia.org/w/api.php"
         params = {"action": "query", "list": "search", "srsearch": query, "format": "json", "srlimit": 1}
@@ -111,12 +114,10 @@ def search_wikipedia(query):
             return ""
         it = results[0]
         out = f"{it.get('title','')}: {clean_html(it.get('snippet',''))}"
-        wiki_cache[query] = out
-        if len(wiki_cache) > 100:
-            wiki_cache.popitem(last=False)
+        wiki_cache[query] = (time.time(), out)
         return out
     except Exception as e:
-        print("Lỗi 【entity-Wikipedia¦canonical_name=Wikipedia】:", e)
+        print("Lỗi Wikipedia:", e)
         return ""
 
 def search_tavily(query):
