@@ -11,7 +11,6 @@ load_dotenv()
 
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
 
-# BIẾN 1: ĐỜI THƯỜNG - CẤM 1,2,3,4
 SYSTEM_SIMPLE = """Bạn là trợ lý Panama, trả lời bằng tiếng Việt tự nhiên, lịch sự, dễ hiểu, không sáo rỗng, không cà khịa.
 - Trả lời ngắn gọn, thẳng vào câu hỏi, như nói chuyện bình thường, KHÔNG liệt kê 1,2,3,4, KHÔNG dùng khung Đặt vấn đề, Cơ sở lý luận.
 - CẤM dùng câu sách giáo khoa: "thực chất là nghệ thuật", "tài sản quý giá nhất", "chìa khóa thành công".
@@ -20,7 +19,6 @@ SYSTEM_SIMPLE = """Bạn là trợ lý Panama, trả lời bằng tiếng Việt
 - Nếu người dùng muốn chuyển sang học thuật, gợi ý gõ /hoc_thuat.
 """
 
-# BIẾN 2: HỌC THUẬT - BẮT BUỘC CÓ 1,2,3,4,5,6,7,8 + TÀI LIỆU THAM KHẢO Ở CUỐI
 SYSTEM_ACADEMIC = """Bạn là trợ lý học thuật cao cấp cho luận văn thạc sỹ, chuyên cho 4 ngành: Kinh tế, Quản trị, Marketing, Công nghệ. Trả lời bằng tiếng Việt học thuật, trang trọng, chính xác.
 Cấu trúc BẮT BUỘC phải đánh số như sau, không được bỏ số:
 1. Đặt vấn đề
@@ -121,14 +119,13 @@ def choose_system(chat_id, text):
     return SYSTEM_SIMPLE, FORMAT_SIMPLE, "simple (tự đoán)"
 
 def ask_gemini(prompt, system, format_note):
+    # ĐÃ SỬA TÊN MODEL - bỏ 2 con lite bị 404
     models = [
         ("v1beta", "gemini-3-flash-preview"),
-        ("v1beta", "gemini-2.5-flash-lite"),
-        ("v1beta", "gemini-2.0-flash-lite"),
-        ("v1beta", "gemini-flash-latest"),
+        ("v1beta", "gemini-2.5-flash"),
+        ("v1beta", "gemini-2.0-flash"),
+        ("v1beta", "gemini-1.5-flash"),
     ]
-    # MỚI: Bị 429 là chuyển con khác ngay, không đợi 60s
-    # Chỉ khi cả 4 con đều 429 mới đợi 60s rồi thử lại vòng 2
     for attempt in range(2):
         for ver, m in models:
             try:
@@ -141,14 +138,14 @@ def ask_gemini(prompt, system, format_note):
                 print(f"Model {ver}/{m} status:", r.status_code)
                 if r.status_code == 200:
                     return r.json()["candidates"][0]["content"]["parts"][0]["text"], None
-                if r.status_code == 429:
-                    print(f"Con {m} bị 429, chuyển sang con khác ngay, không đợi")
+                if r.status_code in [429, 404, 503]:
+                    print(f"Con {m} bị {r.status_code}, chuyển sang con khác ngay, không đợi")
                     continue
             except Exception as e:
                 print(f"Lỗi model {ver}/{m}:", e)
                 continue
         if attempt == 0:
-            print("Cả 4 con đều 429, đợi 60s rồi thử lại")
+            print("Cả 4 con đều lỗi, đợi 60s rồi thử lại")
             time.sleep(60)
     return None, "busy"
 
