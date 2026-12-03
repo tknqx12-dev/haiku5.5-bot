@@ -299,7 +299,6 @@ def ask_groq(prompt, system, format_note):
             print("Lỗi Groq:", e)
             continue
     return None
-
 # ===== 3. ĐỌC ẢNH BẰNG GEMINI VISION =====
 def ask_gemini_image(image_bytes, caption, system, format_note, is_academic):
     try:
