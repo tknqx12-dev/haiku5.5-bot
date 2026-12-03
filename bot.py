@@ -11,7 +11,7 @@ load_dotenv()
 
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
 
-# BIẾN 1: ĐỜI THƯỜNG - ĐÃ SỬA, KHÔNG CÀ KHỊA NỮA
+# BIẾN 1: ĐỜI THƯỜNG / ĐƠN GIẢN
 SYSTEM_SIMPLE = """Bạn là trợ lý Panama, trả lời bằng tiếng Việt tự nhiên, lịch sự, dễ hiểu, không sáo rỗng, không cà khịa, không châm chọc người dùng.
 - Trả lời ngắn gọn, thẳng vào câu hỏi, như nói chuyện bình thường với người quen, không liệt kê 1,2,3,4 dài dòng, không khung Đặt vấn đề, Cơ sở lý luận.
 - CẤM dùng câu sách giáo khoa: "thực chất là nghệ thuật", "tài sản quý giá nhất", "chìa khóa thành công".
@@ -21,7 +21,7 @@ SYSTEM_SIMPLE = """Bạn là trợ lý Panama, trả lời bằng tiếng Việt
 - Nếu người dùng muốn chuyển sang học thuật, cứ trả lời bình thường và gợi ý gõ /hoc_thuat, không được chê.
 """
 
-# BIẾN 2: HỌC THUẬT - GIỮ NGUYÊN
+# BIẾN 2: HỌC THUẬT / LUẬN VĂN
 SYSTEM_ACADEMIC = """Bạn là trợ lý học thuật cao cấp cho luận văn thạc sỹ, chuyên cho 4 ngành: Kinh tế, Quản trị, Marketing, Công nghệ. Trả lời bằng tiếng Việt học thuật, trang trọng, chính xác.
 Cấu trúc bắt buộc: Đặt vấn đề -> Cơ sở lý luận -> Mô hình / Giả thuyết -> Phương pháp -> Phân tích -> Đánh giá phê phán -> Kết luận, Hàm ý quản trị và Hạn chế nghiên cứu.
 Dùng thuật ngữ chuyên môn chính xác, định nghĩa khái niệm khi nhắc lần đầu. Trích dẫn theo APA (Tác giả, năm). Không bịa tài liệu. Nếu không chắc, nói rõ cần kiểm chứng.
@@ -55,6 +55,7 @@ def check_limit(user_id):
     return True
 
 def clean_text(text):
+    # Xóa tất cả Markdown ở mọi chỗ: ###, ####, **, ***, __, ``, ~~
     text = re.sub(r'[#\*`_~]+', '', text)
     lines = []
     for line in text.split("\n"):
@@ -70,6 +71,7 @@ def clean_text(text):
     return text.strip()
 
 def split_text(text, limit=3500):
+    # Cắt theo câu / đoạn, KHÔNG cắt giữa chữ
     paras = text.split("\n\n")
     chunks = []
     cur = ""
@@ -98,11 +100,13 @@ def split_text(text, limit=3500):
     return chunks
 
 def choose_system(chat_id, text):
+    # Nếu đã khóa bằng lệnh thì ưu tiên chế độ đã khóa
     forced = user_modes.get(chat_id)
     if forced == "academic":
         return SYSTEM_ACADEMIC, "academic (đã khóa)"
     if forced == "simple":
         return SYSTEM_SIMPLE, "simple (đã khóa)"
+    # Chưa khóa thì tự đoán theo từ khóa
     low = (text or "").lower()
     for kw in ACADEMIC_KEYWORDS:
         if kw in low:
@@ -110,26 +114,50 @@ def choose_system(chat_id, text):
     return SYSTEM_SIMPLE, "simple (tự đoán)"
 
 def ask_gemini(prompt, system):
-    for ver in ["v1", "v1beta"]:
-        for m in ["gemini-3-flash-preview", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]:
-            try:
-                url = f"https://generativelanguage.googleapis.com/{ver}/models/{m}:generateContent?key={GEMINI_KEY}"
-                data = {
-                    "system_instruction": {"parts": [{"text": system + FORMAT_NOTE}]},
-                    "contents": [{"parts": [{"text": prompt}]}]
-                }
-                r = requests.post(url, json=data, timeout=60)
-                print(f"Model {ver}/{m} status:", r.status_code)
-                if r.status_code == 200:
-                    return r.json()["candidates"][0]["content"]["parts"][0]["text"]
-            except Exception as e:
-                print(f"Lỗi model {ver}/{m}:", e)
+    # Chỉ thử model còn sống, model 404 đã bị Google xóa thì không thử nữa
+    models = [
+        ("v1beta", "gemini-3-flash-preview"),
+        ("v1beta", "gemini-2.5-flash-lite"),
+        ("v1beta", "gemini-2.0-flash-lite"),
+        ("v1beta", "gemini-flash-latest"),
+    ]
+    last_status = 0
+    for ver, m in models:
+        try:
+            url = f"https://generativelanguage.googleapis.com/{ver}/models/{m}:generateContent?key={GEMINI_KEY}"
+            data = {
+                "system_instruction": {"parts": [{"text": system + FORMAT_NOTE}]},
+                "contents": [{"parts": [{"text": prompt}]}]
+            }
+            r = requests.post(url, json=data, timeout=60)
+            print(f"Model {ver}/{m} status:", r.status_code)
+            last_status = r.status_code
+            if r.status_code == 200:
+                return r.json()["candidates"][0]["content"]["parts"][0]["text"], None
+            if r.status_code == 429:
+                print("Bị 429, đợi 60s...")
+                time.sleep(60)
+                r2 = requests.post(url, json=data, timeout=60)
+                print(f"Retry {ver}/{m} status:", r2.status_code)
+                if r2.status_code == 200:
+                    return r2.json()["candidates"][0]["content"]["parts"][0]["text"], None
                 continue
-    return None
+        except Exception as e:
+            print(f"Lỗi model {ver}/{m}:", e)
+            continue
+    if last_status == 429:
+        return None, "Hết lượt free trong 1 phút (429), đợi 1 phút rồi gửi lại"
+    if last_status == 403:
+        return None, "Key bị khóa / chưa bật API (403)"
+    if last_status == 404:
+        return None, "Google đổi tên model (404)"
+    if last_status == 400:
+        return None, "Key sai (400)"
+    return None, f"Lỗi Gemini {last_status}"
 
 @bot.message_handler(commands=['start', 'help'])
 def start(message):
-    bot.reply_to(message, f"Bot Panama, online 24/7.\nMỗi người {DAILY_LIMIT} tin/ngày.\n\nLỆNH CHẾ ĐỘ:\n/don_gian - khóa chế độ đời thường, trả lời ngắn, không liệt kê\n/hoc_thuat - khóa chế độ luận văn\n/mode - coi đang ở chế độ nào\n/reset - xóa trí nhớ + xóa chế độ đã khóa, về tự động")
+    bot.reply_to(message, f"Bot Panama, online 24/7.\nMỗi người {DAILY_LIMIT} tin/ngày.\n\nLỆNH CHẾ ĐỘ:\n/don_gian - khóa chế độ đời thường, trả lời ngắn, không liệt kê\n/hoc_thuat - khóa chế độ luận văn\n/mode - coi đang ở chế độ nào\n/reset - xóa trí nhớ + xóa chế độ đã khóa, về tự động\n\nNếu không gõ lệnh, bot tự đoán: ghi 'Ngành: ...' hoặc 'luận văn' thì tự bật học thuật.")
 
 @bot.message_handler(commands=['don_gian', 'thuong', 'simple'])
 def set_simple(message):
@@ -186,7 +214,7 @@ def handle(message):
     history = history[-6:]
     histories[chat_id] = history
     prompt = "\n".join(history)
-    answer = ask_gemini(prompt, system)
+    answer, err = ask_gemini(prompt, system)
 
     stop_typing.set()
     try:
@@ -195,7 +223,7 @@ def handle(message):
         pass
 
     if not answer:
-        bot.reply_to(message, "Bot đang lag, đợi 1-2 phút chat lại.")
+        bot.reply_to(message, f"Bot lỗi: {err}")
         return
     answer = clean_text(answer)
     history.append(f"Bot: {answer}")
