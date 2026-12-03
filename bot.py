@@ -43,7 +43,7 @@ def myid(message):
 @bot.message_handler(commands=['start', 'help'])
 def start(message):
     if message.from_user.id not in ALLOWED_IDS:
-        bot.reply_to(message, "Bot riêng, gửi /myid để lấy ID xin add.")
+        bot.reply_to(message, f"Bot riêng, ID của m là: {message.from_user.id}, copy số này để add.")
         return
     bot.reply_to(message, f"Bot Panama, online 24/7.\nMỗi người {DAILY_LIMIT} tin/ngày.\n/reset để xóa trí nhớ.")
 
