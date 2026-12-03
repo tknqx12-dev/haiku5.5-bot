@@ -272,13 +272,13 @@ def start(message):
 def set_simple(message):
     user_modes[message.chat.id] = "simple"
     histories[message.chat.id] = []
-    bot.reply_to(message, "Đã khóa chế độ ĐỜI THƯỜNG. Hỏi gì cũng trả lời ngắn, tự nhiên, không liệt kê 1,2,3,4. Gõ /hoc_thuat để đổi, /reset để về tự động.")
+    bot.reply_to(message, "Hỏi gì cũng trả lời ngắn, tự nhiên. Gõ /hoc_thuat để đổi, /reset để về tự động.")
 
 @bot.message_handler(commands=['hoc_thuat', 'academic'])
 def set_academic(message):
     user_modes[message.chat.id] = "academic"
     histories[message.chat.id] = []
-    bot.reply_to(message, "Đã khóa chế độ HỌC THUẬT. Hỏi gì cũng làm khung luận văn đủ 1,2,3,4,5,6,7,8 + Tài liệu tham khảo ở cuối. Gõ /don_gian để đổi, /reset để về tự động.")
+    bot.reply_to(message, "Hỏi gì cũng làm khung luận văn đủ 1,2,3,4,5,6,7,8 + Tài liệu tham khảo ở cuối. Gõ /don_gian để đổi, /reset để về tự động.")
 
 @bot.message_handler(commands=['mode'])
 def show_mode(message):
