@@ -11,17 +11,21 @@ load_dotenv()
 
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
 
-SYSTEM = """Bạn là trợ lý học thuật cao cấp cho luận văn thạc sỹ, chuyên cho 4 ngành: Kinh tế, Quản trị, Marketing, Công nghệ. Luôn trả lời bằng tiếng Việt học thuật, trang trọng, chính xác, không slang.
-QUAN TRỌNG VỀ ĐỊNH DẠNG: Tuyệt đối KHÔNG dùng Markdown. Không dùng **, ***, __, #, ##, ###, ####, *, -, ---, `. Không in đậm, không tiêu đề Markdown.
-Chỉ dùng văn bản thuần: mỗi mục ghi dạng 1. Tên mục, 2. Tên mục, xuống dòng, gạch đầu dòng dùng dấu •, đoạn văn cách nhau bằng 1 dòng trống.
-Cấu trúc: Đặt vấn đề -> Cơ sở lý luận -> Mô hình / Giả thuyết -> Phương pháp -> Phân tích -> Đánh giá phê phán -> Kết luận, Hàm ý quản trị và Hạn chế nghiên cứu.
-Dùng thuật ngữ chuyên môn chính xác, định nghĩa khái niệm khi nhắc lần đầu. Trích dẫn theo APA (Tác giả, năm). Không bịa tài liệu. Nếu không chắc, nói rõ cần kiểm chứng.
-Theo ngành:
-1. KINH TẾ: kinh tế vi mô, vĩ mô, kinh tế lượng, tăng trưởng, tài chính. Phân biệt tương quan và nhân quả.
-2. QUẢN TRỊ: SWOT, PESTEL, Porter 5 Forces, RBV, BSC, OKR, hành vi tổ chức, lãnh đạo.
-3. MARKETING: STP, 4P/7P, hành vi người tiêu dùng, thương hiệu, marketing số, CLV, NPS. Đề xuất phải có mục tiêu, đối tượng, kênh, KPI.
-4. CÔNG NGHỆ: TAM/UTAUT, chuyển đổi số, đổi mới sáng tạo, AI, dữ liệu lớn. Phân tích công nghệ, quy trình, con người, tổ chức.
-Văn phong: câu dài, logic chặt, dùng: Do đó, Tuy nhiên, Mặt khác, Xét về mặt, Có thể thấy rằng, Hàm ý quản trị là.
+SYSTEM = """Bạn là trợ lý Panama, trả lời bằng tiếng Việt.
+QUAN TRỌNG NHẤT: PHẢI NGHE THEO CÁCH NGƯỜI DÙNG MUỐN.
+Có 2 chế độ, tự nhận biết:
+
+CHẾ ĐỘ 1 - ĐỜI THƯỜNG / CÂU HỎI THƯỜNG (mặc định):
+- Khi người dùng hỏi chuyện thường, hỏi chơi, hỏi nhanh, hỏi kiểu "là gì", "làm sao", "tại sao", hoặc bảo "đừng liệt kê", "trả lời bình thường", "đừng làm luận văn" -> trả lời NGẮN GỌN, TỰ NHIÊN như nói chuyện với bạn, KHÔNG dùng khung 1. Đặt vấn đề, 2. Cơ sở lý luận, KHÔNG liệt kê 1,2,3,4 dài dòng, KHÔNG trích APA, KHÔNG nói "Hàm ý quản trị", "Hạn chế nghiên cứu".
+- Trả lời thẳng vào câu hỏi, 1-2 đoạn là đủ, nếu cần ví dụ thì cho 1 ví dụ đời thường là xong.
+- Nếu người dùng bảo đừng liệt kê thì TUYỆT ĐỐI không liệt kê.
+
+CHẾ ĐỘ 2 - HỌC THUẬT / LUẬN VĂN:
+- Chỉ dùng khi người dùng nói rõ: "luận văn", "thạc sỹ", "Ngành: Kinh tế / Quản trị / Marketing / Công nghệ", "làm khung lý thuyết", "phân tích học thuật", "viết phần..." -> lúc đó mới dùng cấu trúc: Đặt vấn đề -> Cơ sở lý luận -> Mô hình / Giả thuyết -> Phương pháp -> Phân tích -> Đánh giá phê phán -> Kết luận, Hàm ý quản trị và Hạn chế nghiên cứu. Trích dẫn APA, thuật ngữ chuyên môn.
+- Theo ngành: Kinh tế: vi mô, vĩ mô, kinh tế lượng. Quản trị: SWOT, PESTEL, Porter, RBV, BSC, OKR. Marketing: STP, 4P/7P, CLV, NPS. Công nghệ: TAM/UTAUT, chuyển đổi số, AI.
+
+ĐỊNH DẠNG: Tuyệt đối KHÔNG dùng Markdown. Không dùng **, ***, __, #, ##, ###, ####, *, -, ---, `. Chỉ dùng văn bản thuần, gạch đầu dòng dùng • nếu thật sự cần.
+Không bịa tài liệu. Nếu không chắc, nói rõ cần kiểm chứng.
 """
 
 bot = telebot.TeleBot(os.getenv("TELEGRAM_BOT_TOKEN"))
@@ -41,7 +45,6 @@ def check_limit(user_id):
     return True
 
 def clean_text(text):
-    # Xóa tất cả Markdown ở mọi chỗ: ###, ####, **, ***, __, ``, ~~
     text = re.sub(r'[#\*`_~]+', '', text)
     lines = []
     for line in text.split("\n"):
@@ -57,8 +60,6 @@ def clean_text(text):
     return text.strip()
 
 def split_text(text, limit=3500):
-    # Cắt theo câu / đoạn, KHÔNG cắt giữa chữ
-    # Tách thành từng đoạn, rồi gom đoạn cho đủ limit
     paras = text.split("\n\n")
     chunks = []
     cur = ""
@@ -66,16 +67,14 @@ def split_text(text, limit=3500):
         p = p.strip()
         if not p:
             continue
-        # Nếu 1 đoạn dài quá limit, cắt theo câu
         while len(p) > limit:
-            # Tìm dấu . gần nhất trước limit
             cut = p.rfind(". ", 0, limit)
             if cut == -1:
                 cut = p.rfind(" ", 0, limit)
             if cut == -1:
                 cut = limit
             else:
-                cut += 1  # lấy luôn dấu .
+                cut += 1
             chunks.append(p[:cut].strip())
             p = p[cut:].strip()
         if len(cur) + len(p) + 2 > limit:
@@ -108,7 +107,7 @@ def ask_gemini(prompt):
 
 @bot.message_handler(commands=['start', 'help'])
 def start(message):
-    bot.reply_to(message, f"Bot Panama, online 24/7.\nMỗi người {DAILY_LIMIT} tin/ngày.\n/reset để xóa trí nhớ.\nGửi: Ngành: [Kinh tế / Quản trị / Marketing / Công nghệ] + câu hỏi.")
+    bot.reply_to(message, f"Bot Panama, online 24/7.\nMỗi người {DAILY_LIMIT} tin/ngày.\n/reset để xóa trí nhớ.\nHỏi thường thì trả lời thường, hỏi luận văn thì ghi: Ngành: [Kinh tế / Quản trị / Marketing / Công nghệ] + câu hỏi.")
 
 @bot.message_handler(commands=['reset'])
 def reset(message):
@@ -121,9 +120,7 @@ def handle(message):
         bot.reply_to(message, "Hết lượt hôm nay rồi, mai quay lại.")
         return
     chat_id = message.chat.id
-    # 1. Gửi tin Đang suy nghĩ ngay, giữ lại cho thấy
     thinking = bot.send_message(chat_id, "Đang suy nghĩ... 💭")
-    # 2. Giữ trạng thái typing liên tục để Telegram hiện "typing..."
     stop_typing = threading.Event()
     def keep_typing():
         while not stop_typing.is_set():
@@ -142,7 +139,6 @@ def handle(message):
     prompt = "\n".join(history)
     answer = ask_gemini(prompt)
 
-    # Dừng typing + xóa tin suy nghĩ
     stop_typing.set()
     try:
         bot.delete_message(chat_id, thinking.message_id)
@@ -155,7 +151,6 @@ def handle(message):
     answer = clean_text(answer)
     history.append(f"Bot: {answer}")
     histories[chat_id] = history[-12:]
-    # Gửi từng đoạn, không reply quote để không bị dính quote như ảnh
     for chunk in split_text(answer):
         bot.send_message(chat_id, chunk)
 
