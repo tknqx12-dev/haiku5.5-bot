@@ -20,7 +20,7 @@ SYSTEM_SIMPLE = """Bạn là trợ lý Panama, trả lời bằng tiếng Việt
 - Nếu người dùng muốn chuyển sang học thuật, gợi ý gõ /hoc_thuat.
 """
 
-# BIẾN 2: HỌC THUẬT - BẮT BUỘC CÓ 1,2,3,4,5,6,7
+# BIẾN 2: HỌC THUẬT - BẮT BUỘC CÓ 1,2,3,4,5,6,7,8 + TÀI LIỆU THAM KHẢO Ở CUỐI
 SYSTEM_ACADEMIC = """Bạn là trợ lý học thuật cao cấp cho luận văn thạc sỹ, chuyên cho 4 ngành: Kinh tế, Quản trị, Marketing, Công nghệ. Trả lời bằng tiếng Việt học thuật, trang trọng, chính xác.
 Cấu trúc BẮT BUỘC phải đánh số như sau, không được bỏ số:
 1. Đặt vấn đề
@@ -30,8 +30,11 @@ Cấu trúc BẮT BUỘC phải đánh số như sau, không được bỏ số:
 5. Phân tích
 6. Đánh giá phê phán
 7. Kết luận, Hàm ý quản trị và Hạn chế nghiên cứu
+8. Tài liệu tham khảo
 Mỗi mục bắt đầu bằng "1. ", "2. ", ... xuống dòng rồi viết nội dung. Không được gộp mục, không được bỏ số.
-Dùng thuật ngữ chuyên môn chính xác, định nghĩa khái niệm khi nhắc lần đầu. Trích dẫn theo APA (Tác giả, năm). Không bịa tài liệu.
+Trong phần 2, 3, 5 khi nhắc tới lý thuyết phải trích dẫn theo APA ngay trong câu, ví dụ (Porter, 1980), (Kotler, 2016), (Davis, 1989).
+Ở mục 8. Tài liệu tham khảo, liệt kê đầy đủ tất cả tác phẩm đã trích dẫn ở trên, theo APA, mỗi tài liệu 1 dòng, dạng: Tác giả. (Năm). Tên tác phẩm. Nhà xuất bản / Tạp chí.
+CHỈ trích những tác phẩm có thật, mà bạn chắc chắn có thật. KHÔNG được bịa tác giả, bịa năm, bịa tên sách. Nếu không chắc tác phẩm có thật hay không, ghi rõ: "Cần kiểm chứng thêm" và không đưa vào danh sách.
 Theo ngành:
 1. KINH TẾ: vi mô, vĩ mô, kinh tế lượng, tăng trưởng, tài chính.
 2. QUẢN TRỊ: SWOT, PESTEL, Porter 5 Forces, RBV, BSC, OKR.
@@ -39,9 +42,8 @@ Theo ngành:
 4. CÔNG NGHỆ: TAM/UTAUT, chuyển đổi số, AI, dữ liệu lớn.
 """
 
-# Định dạng riêng, KHÔNG nhắc tên model trong tin nhắn cho người dùng
 FORMAT_SIMPLE = "\n\nQUAN TRỌNG: Tuyệt đối KHÔNG dùng Markdown, KHÔNG dùng **, ***, __, #, ##, ###, *, -, ---, `. KHÔNG đánh số 1,2,3,4. Chỉ dùng văn bản thuần. KHÔNG được nhắc tên model, tên AI, tên công ty AI trong câu trả lời."
-FORMAT_ACADEMIC = "\n\nQUAN TRỌNG: BẮT BUỘC giữ đánh số 1. 2. 3. 4. 5. 6. 7. cho các mục. Tuyệt đối KHÔNG dùng Markdown, KHÔNG dùng **, ***, __, #, ##, ###, *, -, ---, `. Chỉ dùng văn bản thuần + đánh số. KHÔNG được nhắc tên model, tên AI, tên công ty AI trong câu trả lời."
+FORMAT_ACADEMIC = "\n\nQUAN TRỌNG: BẮT BUỘC giữ đánh số 1. 2. 3. 4. 5. 6. 7. 8. cho các mục. Tuyệt đối KHÔNG dùng Markdown, KHÔNG dùng **, ***, __, #, ##, ###, *, -, ---, `. Chỉ dùng văn bản thuần + đánh số. KHÔNG được nhắc tên model, tên AI, tên công ty AI trong câu trả lời."
 
 ACADEMIC_KEYWORDS = ["luận văn", "thạc sỹ", "thạc sĩ", "ngành:", "khung lý thuyết", "phân tích học thuật", "apa", "cơ sở lý luận", "mô hình nghiên cứu", "giả thuyết", "hàm ý quản trị"]
 
@@ -75,7 +77,6 @@ def clean_text(text):
     text = "\n".join(lines)
     while "\n\n\n" in text:
         text = text.replace("\n\n\n", "\n\n")
-    # Giấu tên model nếu Gemini lỡ nhắc trong câu trả lời
     text = text.replace("Gemini", "Panama").replace("gemini", "Panama").replace("Google", "Panama").replace("OpenAI", "Panama").replace("ChatGPT", "Panama").replace("Claude", "Panama")
     return text.strip()
 
@@ -135,7 +136,6 @@ def ask_gemini(prompt, system, format_note):
                 "contents": [{"parts": [{"text": prompt}]}]
             }
             r = requests.post(url, json=data, timeout=60)
-            # Chỉ in ra Log cho m coi, không gửi cho người dùng
             print(f"Model {ver}/{m} status:", r.status_code)
             last_status = r.status_code
             if r.status_code == 200:
@@ -151,12 +151,11 @@ def ask_gemini(prompt, system, format_note):
         except Exception as e:
             print(f"Lỗi model {ver}/{m}:", e)
             continue
-    # Trả về lỗi chung, không nhắc tên model, không nhắc số lỗi cho người dùng
     return None, "busy"
 
 @bot.message_handler(commands=['start', 'help'])
 def start(message):
-    bot.reply_to(message, f"Bot Panama, online 24/7.\nMỗi người {DAILY_LIMIT} tin/ngày.\n\nLỆNH CHẾ ĐỘ:\n/don_gian - khóa đời thường, trả lời ngắn, không liệt kê\n/hoc_thuat - khóa luận văn, có đủ 1,2,3,4,5,6,7\n/mode - coi đang ở chế độ nào\n/reset - xóa trí nhớ + xóa chế độ đã khóa, về tự động")
+    bot.reply_to(message, f"Bot Panama, online 24/7.\nMỗi người {DAILY_LIMIT} tin/ngày.\n\nLỆNH CHẾ ĐỘ:\n/don_gian - khóa đời thường, trả lời ngắn, không liệt kê\n/hoc_thuat - khóa luận văn, có đủ 1,2,3,4,5,6,7,8 + Tài liệu tham khảo\n/mode - coi đang ở chế độ nào\n/reset - xóa trí nhớ + xóa chế độ đã khóa, về tự động")
 
 @bot.message_handler(commands=['don_gian', 'thuong', 'simple'])
 def set_simple(message):
@@ -168,7 +167,7 @@ def set_simple(message):
 def set_academic(message):
     user_modes[message.chat.id] = "academic"
     histories[message.chat.id] = []
-    bot.reply_to(message, "Đã khóa chế độ HỌC THUẬT. Hỏi gì cũng làm khung luận văn đủ 1,2,3,4,5,6,7. Gõ /don_gian để đổi, /reset để về tự động.")
+    bot.reply_to(message, "Đã khóa chế độ HỌC THUẬT. Hỏi gì cũng làm khung luận văn đủ 1,2,3,4,5,6,7,8 + Tài liệu tham khảo ở cuối. Gõ /don_gian để đổi, /reset để về tự động.")
 
 @bot.message_handler(commands=['mode'])
 def show_mode(message):
@@ -222,7 +221,6 @@ def handle(message):
         pass
 
     if not answer:
-        # Tin nhắn cho người dùng: giấu hết, không nhắc Gemini, không nhắc số lỗi
         bot.reply_to(message, "Bot đang bận, đợi 1 phút gửi lại nhé.")
         return
     answer = clean_text(answer)
