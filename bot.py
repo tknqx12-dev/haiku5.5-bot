@@ -29,22 +29,21 @@ def check_limit(user_id):
 def split_text(text, limit=4000):
     return [text[i:i+limit] for i in range(0, len(text), limit)]
 
-def ask_duckai(history):
+def ask_ai(history):
     last_msg = history[-1]["content"]
-    try:
-        return DuckAI().chat(last_msg, model=MODEL)
-    except Exception:
-        return DuckAI().chat(last_msg, model="claude-3-haiku")
+    for m in [MODEL, "gpt-4o-mini", "claude-3-haiku"]:
+        try:
+            return DuckAI().chat(last_msg, model=m)
+        except Exception:
+            continue
+    raise Exception("lag")
 
 @bot.message_handler(commands=['myid'])
 def myid(message):
-    bot.reply_to(message, f"ID của m là: {message.from_user.id}")
+    bot.reply_to(message, f"ID của m:\n`{message.from_user.id}`", parse_mode="Markdown")
 
 @bot.message_handler(commands=['start', 'help'])
 def start(message):
-    if message.from_user.id not in ALLOWED_IDS:
-        bot.reply_to(message, f"Bot riêng, ID của m là: {message.from_user.id}, copy số này để add.")
-        return
     bot.reply_to(message, f"Bot Panama, online 24/7.\nMỗi người {DAILY_LIMIT} tin/ngày.\n/reset để xóa trí nhớ.")
 
 @bot.message_handler(commands=['reset'])
@@ -54,8 +53,6 @@ def reset(message):
 
 @bot.message_handler(func=lambda m: True)
 def handle(message):
-    if message.from_user.id not in ALLOWED_IDS:
-        return
     if not check_limit(message.from_user.id):
         bot.reply_to(message, "Hết lượt hôm nay rồi, mai quay lại.")
         return
@@ -65,14 +62,14 @@ def handle(message):
     history = history[-12:]
     histories[chat_id] = history
     try:
-        answer = ask_duckai(history)
+        answer = ask_ai(history)
         history.append({"role": "assistant", "content": answer})
         histories[chat_id] = history[-12:]
         for chunk in split_text(answer):
             bot.reply_to(message, chunk)
     except Exception as e:
         print("Lỗi:", e)
-        bot.reply_to(message, "Duck.ai đang lag, đợi 1-2 phút chat lại.")
+        bot.reply_to(message, "Bot đang lag, đợi 1-2 phút chat lại.")
 
-print("Bot duck.ai đang chạy...")
+print("Bot đang chạy...")
 bot.infinity_polling()
