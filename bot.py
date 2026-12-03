@@ -248,8 +248,7 @@ def choose_system(chat_id, text):
 def ask_gemini(prompt, system, format_note, is_academic):
     models = [
         ("v1beta", "gemini-3-flash-preview"),
-        ("v1beta", "gemini-2.5-flash"),
-        ("v1beta", "gemini-2.0-flash"),
+       
     ]
     max_tokens = 4000 if is_academic else 1200
     for ver, m in models:
