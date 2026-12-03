@@ -1,5 +1,7 @@
 import os
 import re
+import threading
+import time
 from datetime import date
 import telebot
 import requests
@@ -39,29 +41,52 @@ def check_limit(user_id):
     return True
 
 def clean_text(text):
-    # Xóa tất cả ký tự Markdown ở bất kỳ chỗ nào, bao nhiêu cái cũng xóa
-    # ###, ####, #####, **, ***, __, ``, ~~
+    # Xóa tất cả Markdown ở mọi chỗ: ###, ####, **, ***, __, ``, ~~
     text = re.sub(r'[#\*`_~]+', '', text)
-    # Xóa dòng chỉ toàn - = _
     lines = []
     for line in text.split("\n"):
         s = line.strip()
-        if s in ["---", "___", "***", "==", "--", "••"]:
+        if s in ["---", "___", "***", "==", "--"]:
             continue
         if s.startswith("- "):
             s = "• " + s[2:].strip()
-        elif s.startswith("• "):
-            pass
-        # Dòng bắt đầu bằng số + . giữ nguyên
         lines.append(s)
     text = "\n".join(lines)
-    # Xóa dòng trống thừa
     while "\n\n\n" in text:
         text = text.replace("\n\n\n", "\n\n")
     return text.strip()
 
-def split_text(text, limit=4000):
-    return [text[i:i+limit] for i in range(0, len(text), limit)]
+def split_text(text, limit=3500):
+    # Cắt theo câu / đoạn, KHÔNG cắt giữa chữ
+    # Tách thành từng đoạn, rồi gom đoạn cho đủ limit
+    paras = text.split("\n\n")
+    chunks = []
+    cur = ""
+    for p in paras:
+        p = p.strip()
+        if not p:
+            continue
+        # Nếu 1 đoạn dài quá limit, cắt theo câu
+        while len(p) > limit:
+            # Tìm dấu . gần nhất trước limit
+            cut = p.rfind(". ", 0, limit)
+            if cut == -1:
+                cut = p.rfind(" ", 0, limit)
+            if cut == -1:
+                cut = limit
+            else:
+                cut += 1  # lấy luôn dấu .
+            chunks.append(p[:cut].strip())
+            p = p[cut:].strip()
+        if len(cur) + len(p) + 2 > limit:
+            if cur:
+                chunks.append(cur.strip())
+            cur = p
+        else:
+            cur = (cur + "\n\n" + p).strip() if cur else p
+    if cur:
+        chunks.append(cur.strip())
+    return chunks
 
 def ask_gemini(prompt):
     for ver in ["v1", "v1beta"]:
@@ -96,31 +121,43 @@ def handle(message):
         bot.reply_to(message, "Hết lượt hôm nay rồi, mai quay lại.")
         return
     chat_id = message.chat.id
-    # Báo đang suy nghĩ
-    try:
-        bot.send_chat_action(chat_id, 'typing')
-    except:
-        pass
-    thinking = bot.reply_to(message, "Đang suy nghĩ...")
+    # 1. Gửi tin Đang suy nghĩ ngay, giữ lại cho thấy
+    thinking = bot.send_message(chat_id, "Đang suy nghĩ... 💭")
+    # 2. Giữ trạng thái typing liên tục để Telegram hiện "typing..."
+    stop_typing = threading.Event()
+    def keep_typing():
+        while not stop_typing.is_set():
+            try:
+                bot.send_chat_action(chat_id, 'typing')
+            except:
+                pass
+            time.sleep(4)
+    t = threading.Thread(target=keep_typing, daemon=True)
+    t.start()
+
     history = histories.get(chat_id, [])
     history.append(f"Người dùng: {message.text or ''}")
     history = history[-12:]
     histories[chat_id] = history
     prompt = "\n".join(history)
     answer = ask_gemini(prompt)
-    # Xóa tin Đang suy nghĩ
+
+    # Dừng typing + xóa tin suy nghĩ
+    stop_typing.set()
     try:
         bot.delete_message(chat_id, thinking.message_id)
     except:
         pass
+
     if not answer:
         bot.reply_to(message, "Bot đang lag, đợi 1-2 phút chat lại.")
         return
     answer = clean_text(answer)
     history.append(f"Bot: {answer}")
     histories[chat_id] = history[-12:]
+    # Gửi từng đoạn, không reply quote để không bị dính quote như ảnh
     for chunk in split_text(answer):
-        bot.reply_to(message, chunk)
+        bot.send_message(chat_id, chunk)
 
 print("Bot đang chạy...")
 bot.infinity_polling(skip_pending=True)
