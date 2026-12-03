@@ -145,8 +145,8 @@ def ask_gemini(prompt, system, format_note):
                 print(f"Lỗi model {ver}/{m}:", e)
                 continue
         if attempt == 0:
-            print("Cả 4 con đều lỗi, đợi 60s rồi thử lại")
-            time.sleep(60)
+            print("Cả 4 con đều lỗi, đợi 10s rồi thử lại")
+            time.sleep(10)
     return None, "busy"
 
 @bot.message_handler(commands=['start', 'help'])
