@@ -274,28 +274,31 @@ def ask_gemini(prompt, system, format_note, is_academic):
 
 def ask_groq(prompt, system, format_note):
     if not GROQ_KEY:
+        print("Chưa có GROQ_API_KEY")
         return None
-    try:
-        url = "https://api.groq.com/openai/v1/chat/completions"
-        headers = {"Authorization": f"Bearer {GROQ_KEY}", "Content-Type": "application/json"}
-        data = {
-            "model": "llama-3.3-70b-versatile",
-            "messages": [
-                {"role": "system", "content": system + format_note},
-                {"role": "user", "content": prompt}
-            ],
-            "temperature": 0.7,
-            "max_tokens": 2000
-        }
-        r = SESSION.post(url, headers=headers, json=data, timeout=30)
-        print(f"Groq status:", r.status_code)
-        if r.status_code == 200:
-            stats["groq_used"] += 1
-            return r.json()["choices"][0]["message"]["content"]
-        return None
-    except Exception as e:
-        print("Lỗi Groq:", e)
-        return None
+    for model in ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"]:
+        try:
+            url = "https://api.groq.com/openai/v1/chat/completions"
+            headers = {"Authorization": f"Bearer {GROQ_KEY}", "Content-Type": "application/json"}
+            data = {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": system + format_note},
+                    {"role": "user", "content": prompt}
+                ],
+                "temperature": 0.7,
+                "max_tokens": 2000
+            }
+            r = SESSION.post(url, headers=headers, json=data, timeout=30)
+            print(f"Groq {model} status:", r.status_code)
+            if r.status_code == 200:
+                stats["groq_used"] += 1
+                return r.json()["choices"][0]["message"]["content"]
+            print("Groq lỗi:", r.text[:300])
+        except Exception as e:
+            print("Lỗi Groq:", e)
+            continue
+    return None
 
 # ===== 3. ĐỌC ẢNH BẰNG GEMINI VISION =====
 def ask_gemini_image(image_bytes, caption, system, format_note, is_academic):
