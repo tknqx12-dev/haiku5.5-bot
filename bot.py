@@ -82,7 +82,7 @@ FORMAT_ACADEMIC = "\n\nĐỊNH DẠNG: BẮT BUỘC giữ đánh số 1. 2. 3. 4
 ACADEMIC_KEYWORDS = ["luận văn", "thạc sỹ", "thạc sĩ", "ngành:", "khung lý thuyết", "phân tích học thuật", "apa", "cơ sở lý luận", "mô hình nghiên cứu", "giả thuyết", "hàm ý quản trị"]
 
 # ============================================================
-# [NEW] ALIAS MAP - chuẩn hóa biệt danh về tên thật
+# ALIAS MAP & DEATH DETECTION
 # ============================================================
 
 ALIAS_MAP = {
@@ -90,24 +90,17 @@ ALIAS_MAP = {
     "giáo tiến": "Hoàng Nam Tiến",
     "hoàng nam tiến fpt": "Hoàng Nam Tiến",
     "chủ tịch fpt software": "Hoàng Nam Tiến",
-    # Thêm các biệt danh khác khi gặp
 }
 
 def normalize_query(text):
-    """Thay biệt danh bằng tên thật để search hiệu quả hơn."""
     if not text:
         return text
     low = text.lower()
     for alias, real_name in ALIAS_MAP.items():
         if alias in low:
-            # giữ nguyên câu gốc, chỉ thay cụm biệt danh
             text = re.sub(re.escape(alias), real_name, text, flags=re.IGNORECASE)
             low = text.lower()
     return text
-
-# ============================================================
-# [NEW] DEATH DETECTION - phát hiện context xác nhận đã mất
-# ============================================================
 
 DEATH_KEYWORDS = [
     "từ trần", "qua đời", "đã mất", "hưởng dương", "hưởng thọ",
@@ -116,24 +109,19 @@ DEATH_KEYWORDS = [
 ]
 
 def context_confirms_death(context, person_name):
-    """Kiểm tra context có xác nhận người này đã mất không."""
     if not context or not person_name:
         return False
-    # Chỉ check tên ngắn (tránh nhiễu)
     name_parts = [p for p in person_name.split() if len(p) > 1]
     if not name_parts:
         return False
     ctx_low = context.lower()
     name_low = person_name.lower()
-    # Phải có tên xuất hiện trong context
     if name_low not in ctx_low:
-        # thử match từng phần tên
         if not any(p.lower() in ctx_low for p in name_parts if len(p) > 2):
             return False
     return any(kw in ctx_low for kw in DEATH_KEYWORDS)
 
 def force_death_answer_if_needed(answer, user_text, web_ctx):
-    """Nếu context xác nhận đã mất mà LLM trả lời 'còn sống', sửa lại."""
     low_q = (user_text or "").lower()
     if "còn sống" not in low_q and "còn sống không" not in low_q and "còn sống ko" not in low_q:
         return answer
@@ -141,7 +129,6 @@ def force_death_answer_if_needed(answer, user_text, web_ctx):
     if not context_confirms_death(web_ctx, person):
         return answer
     low_a = (answer or "").lower()
-    # Phát hiện LLM khẳng định còn sống
     false_alive = (
         "còn sống" in low_a
         or low_a.strip() in ["còn", "vẫn còn", "còn sống."]
@@ -153,7 +140,7 @@ def force_death_answer_if_needed(answer, user_text, web_ctx):
     return answer
 
 # ============================================================
-# HALLUCINATION GUARD
+# HALLUCINATION GUARD & CITATION
 # ============================================================
 
 HEDGING_WORDS = ["có lẽ", "có thể là", "tôi nghĩ", "theo tôi biết", "chắc là", "hình như", "nghe nói", "tương truyền"]
@@ -180,16 +167,11 @@ def is_likely_hallucination(answer, has_context, is_academic=False):
 
 SAFE_REFUSAL = "Tôi không có đủ thông tin để trả lời câu hỏi này một cách chắc chắn. Bạn kiểm chứng thêm trên báo hoặc Wikipedia nhé."
 
-# ============================================================
-# [NEW] CITATION - append nguồn + tháng năm bằng code
-# ============================================================
-
 def get_current_stamp():
     today = date.today()
     return f"{today.month:02d}/{today.year}"
 
 def append_citation(answer, source_label):
-    """Append citation vào cuối, bằng code (không qua LLM)."""
     if not answer:
         return answer
     if not source_label:
@@ -219,6 +201,7 @@ banned_users = set()
 stats = {
     "total_questions": 0,
     "gemini_used": 0,
+    "gemini_38_used": 0,
     "groq_used": 0,
     "photo_used": 0,
     "pdf_used": 0,
@@ -316,8 +299,7 @@ def is_context_relevant(ctx, query):
     return hits >= 1
 
 def get_web_context(text):
-    """[FIX] Trả về tuple (context_string, source_label)."""
-    text = normalize_query(text)  # [NEW] chuẩn hóa biệt danh
+    text = normalize_query(text)
     low = (text or "").lower().strip()
     is_question = any(w in low for w in [
         "của ai", "của nước nào", "thuộc về", "thuộc nước nào", "thuộc tỉnh nào",
@@ -425,7 +407,35 @@ def choose_system(chat_id, text):
 # LLM CALLS
 # ============================================================
 
+def ask_gemini_38(prompt, system, format_note, is_academic):
+    """Gọi Gemini 3.8 Flash, dùng chung GEMINI_KEY."""
+    models = [("v1beta", "gemini-3.8-flash")]
+    max_tokens = 4000 if is_academic else 1200
+    temp = 0.3 if is_academic else 0.2
+    for ver, m in models:
+        try:
+            url = f"https://generativelanguage.googleapis.com/{ver}/models/{m}:generateContent?key={GEMINI_KEY}"
+            data = {
+                "system_instruction": {"parts": [{"text": system + format_note}]},
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"maxOutputTokens": max_tokens, "temperature": temp}
+            }
+            r = SESSION.post(url, json=data, timeout=30)
+            print(f"Model {ver}/{m} status:", r.status_code)
+            if r.status_code == 200:
+                stats["gemini_38_used"] += 1
+                stats["gemini_used"] += 1
+                return r.json()["candidates"][0]["content"]["parts"][0]["text"], None
+            if r.status_code in [429, 404, 503]:
+                print(f"Con {m} bị {r.status_code}, chuyển sang con khác ngay")
+                continue
+        except Exception as e:
+            print(f"Lỗi model {ver}/{m}:", e)
+            continue
+    return None, "busy"
+
 def ask_gemini(prompt, system, format_note, is_academic):
+    """Gemini 3 Flash Preview - lớp fallback cuối cùng."""
     models = [("v1beta", "gemini-3-flash-preview")]
     max_tokens = 4000 if is_academic else 1200
     temp = 0.3 if is_academic else 0.2
@@ -488,7 +498,7 @@ def ask_groq(prompt, system, format_note):
 def ask_gemini_image(image_bytes, caption, system, format_note, is_academic):
     try:
         b64 = base64.b64encode(image_bytes).decode("utf-8")
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key={GEMINI_KEY}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key={GEMINI_KEY}"
         prompt_text = (
             f"Phân tích ảnh này. Yêu cầu của người dùng: {caption}\n"
             "Nếu là ảnh luận văn, bài tập, biểu đồ, hãy đọc hết chữ trong ảnh, sửa lỗi, phân tích. "
@@ -505,6 +515,7 @@ def ask_gemini_image(image_bytes, caption, system, format_note, is_academic):
         r = SESSION.post(url, json=data, timeout=40)
         print("Gemini Vision status:", r.status_code)
         if r.status_code == 200:
+            stats["gemini_38_used"] += 1
             stats["gemini_used"] += 1
             stats["photo_used"] += 1
             return r.json()["candidates"][0]["content"]["parts"][0]["text"]
@@ -582,7 +593,8 @@ def stats_cmd(message):
         f"Tổng người dùng: {len(known_users)}\n"
         f"Tổng câu hỏi: {stats['total_questions']}\n"
         f"Tổng câu hôm nay: {total_today}\n"
-        f"Gemini đã chạy: {stats['gemini_used']} lần\n"
+        f"Gemini 3.8 Flash đã chạy: {stats['gemini_38_used']} lần\n"
+        f"Gemini (tổng, gồm 3.8 và 3 Flash): {stats['gemini_used']} lần\n"
         f"Groq đã chạy: {stats['groq_used']} lần\n"
         f"Ảnh đã đọc: {stats['photo_used']}\n"
         f"PDF đã đọc: {stats['pdf_used']}\n"
@@ -677,7 +689,7 @@ def handle_photo(message):
             stats["hallucination_blocked"] += 1
             answer = SAFE_REFUSAL
         answer = clean_text(answer)
-        answer = append_citation(answer, "Phân tích ảnh")  # [NEW] citation
+        answer = append_citation(answer, "Phân tích ảnh")
         stats["citation_added"] += 1
         for chunk in split_text(answer):
             bot.send_message(chat_id, chunk)
@@ -741,7 +753,9 @@ def handle_document(message):
                 pass
             bot.reply_to(message, "T không chắc thông tin này, cần kiểm chứng thêm trên báo / Wikipedia.")
             return
-        answer, err = ask_gemini(prompt, system, format_note, is_academic)
+        answer, err = ask_gemini_38(prompt, system, format_note, is_academic)
+        if not answer:
+            answer, err = ask_gemini(prompt, system, format_note, is_academic)
         if not answer:
             answer = ask_groq(prompt, system, format_note)
         try:
@@ -755,7 +769,7 @@ def handle_document(message):
             stats["hallucination_blocked"] += 1
             answer = SAFE_REFUSAL
         answer = clean_text(answer)
-        answer = append_citation(answer, "File người dùng gửi")  # [NEW] citation
+        answer = append_citation(answer, "File người dùng gửi")
         stats["citation_added"] += 1
         for chunk in split_text(answer):
             bot.send_message(chat_id, chunk)
@@ -768,7 +782,7 @@ def handle_document(message):
         bot.reply_to(message, "Không đọc được file này, thử gửi lại.")
 
 # ============================================================
-# TEXT HANDLER
+# TEXT HANDLER - PHÂN BỔ API
 # ============================================================
 
 @bot.message_handler(func=lambda m: True)
@@ -804,7 +818,6 @@ def handle(message):
     history = history[-12:]
     histories[chat_id] = history
 
-    # [FIX] get_web_context giờ trả về tuple
     web_ctx, source_label = get_web_context(message.text or "")
 
     low_q = (message.text or "").lower()
@@ -819,7 +832,6 @@ def handle(message):
         bot.reply_to(message, "T không chắc thông tin về người / địa danh này, m kiểm tra lại chính tả rồi hỏi lại, hoặc kiểm chứng thêm trên báo / Wikipedia.")
         return
 
-    # [NEW] Tiêm chỉ thị cứng nếu context xác nhận đã mất
     if is_fact_q and web_ctx:
         person = normalize_query(message.text or "")
         if context_confirms_death(web_ctx, person):
@@ -832,9 +844,25 @@ def handle(message):
             print(f"[DEATH INJECT] Đã tiêm chỉ thị đã mất cho: {person}")
 
     prompt = "\n".join(history) + web_ctx
-    answer, err = ask_gemini(prompt, system, format_note, is_academic)
-    if not answer:
+
+    # ============================================================
+    # [PHÂN BỔ API]
+    # ============================================================
+    if is_academic:
+        # Tác vụ học thuật: Gemini 3.8 Flash → Gemini 3 Flash Preview → Groq
+        answer, err = ask_gemini_38(prompt, system, format_note, is_academic)
+        if not answer:
+            answer, err = ask_gemini(prompt, system, format_note, is_academic)
+        if not answer:
+            answer = ask_groq(prompt, system, format_note)
+    else:
+        # Chat thường: Groq ưu tiên → Gemini 3.8 Flash → Gemini 3 Flash Preview
         answer = ask_groq(prompt, system, format_note)
+        if not answer:
+            answer, err = ask_gemini_38(prompt, system, format_note, is_academic)
+        if not answer:
+            answer, err = ask_gemini(prompt, system, format_note, is_academic)
+
     stop_typing.set()
     try:
         bot.delete_message(chat_id, thinking.message_id)
@@ -847,14 +875,10 @@ def handle(message):
     if is_likely_hallucination(answer, has_context=bool(web_ctx.strip()), is_academic=is_academic):
         stats["hallucination_blocked"] += 1
         answer = SAFE_REFUSAL
-        source_label = ""  # refusal không có nguồn
+        source_label = ""
 
-    # [NEW] Guard hậu kỳ cho câu hỏi "còn sống"
     answer = force_death_answer_if_needed(answer, message.text or "", web_ctx)
-
     answer = clean_text(answer)
-
-    # [NEW] Append citation bằng code (không qua LLM)
     answer = append_citation(answer, source_label)
     stats["citation_added"] += 1
 
