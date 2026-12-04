@@ -82,7 +82,7 @@ FORMAT_ACADEMIC = "\n\nĐỊNH DẠNG: BẮT BUỘC giữ đánh số 1. 2. 3. 4
 ACADEMIC_KEYWORDS = ["luận văn", "thạc sỹ", "thạc sĩ", "ngành:", "khung lý thuyết", "phân tích học thuật", "apa", "cơ sở lý luận", "mô hình nghiên cứu", "giả thuyết", "hàm ý quản trị"]
 
 # ============================================================
-# ALIAS MAP & DEATH DETECTION
+# ALIAS MAP
 # ============================================================
 
 ALIAS_MAP = {
@@ -90,6 +90,16 @@ ALIAS_MAP = {
     "giáo tiến": "Hoàng Nam Tiến",
     "hoàng nam tiến fpt": "Hoàng Nam Tiến",
     "chủ tịch fpt software": "Hoàng Nam Tiến",
+    "pham nhat vuong": "Phạm Nhật Vượng",
+    "phạm nhật vượng": "Phạm Nhật Vượng",
+    "truong gia binh": "Trương Gia Bình",
+    "trương gia bình": "Trương Gia Bình",
+    "to lam": "Tô Lâm",
+    "tô lâm": "Tô Lâm",
+    "phan van giang": "Phan Văn Giang",
+    "phan văn giang": "Phan Văn Giang",
+    "duong mich": "Dương Mịch",
+    "dương mịch": "Dương Mịch",
 }
 
 def normalize_query(text):
@@ -102,6 +112,32 @@ def normalize_query(text):
             low = text.lower()
     return text
 
+# [NEW] Tách tên người khỏi câu hỏi, loại bỏ từ để hỏi
+def extract_person_name(text):
+    if not text:
+        return ""
+    noise = [
+        "còn sống không", "còn sống ko", "con song khong", "con song ko",
+        "còn sống hay mất", "con song hay mat", "còn sống",
+        "đã mất chưa", "da mat chua", "mất chưa", "mat chua",
+        "qua đời chưa", "qua doi chua", "từ trần chưa", "tu tran chua",
+        "chết chưa", "chet chua", "qua đời", "từ trần", "đã mất",
+        "là ai", "la ai", "ai là", "ai la", "của ai", "cua ai",
+        "ở đâu", "o dau", "nằm ở đâu", "nam o dau",
+        "bao nhiêu tuổi", "sinh năm nào", "sinh năm bao nhiêu",
+        "là gì", "la gi", "hiện tại", "hien tai", "hiện nay",
+        "cho t", "cho tôi", "cho toi", "hỏi", "hoi",
+        "vậy", "vay", "thế", "the", "rồi", "roi", "à", "a", "?",
+    ]
+    cleaned = text
+    for w in noise:
+        cleaned = re.sub(re.escape(w), "", cleaned, flags=re.IGNORECASE)
+    return cleaned.strip(" ?.,!?;:")
+
+# ============================================================
+# DEATH DETECTION
+# ============================================================
+
 DEATH_KEYWORDS = [
     "từ trần", "qua đời", "đã mất", "hưởng dương", "hưởng thọ",
     "đột quỵ", "ngưng tim", "mất ngày", "viên tịch", "tạ thế",
@@ -109,23 +145,38 @@ DEATH_KEYWORDS = [
 ]
 
 def context_confirms_death(context, person_name):
+    """[FIX] Kiểm tra context xác nhận đã mất, có proximity check."""
     if not context or not person_name:
         return False
-    name_parts = [p for p in person_name.split() if len(p) > 1]
-    if not name_parts:
-        return False
     ctx_low = context.lower()
-    name_low = person_name.lower()
-    if name_low not in ctx_low:
-        if not any(p.lower() in ctx_low for p in name_parts if len(p) > 2):
-            return False
-    return any(kw in ctx_low for kw in DEATH_KEYWORDS)
+    name_low = person_name.lower().strip()
+    if not name_low:
+        return False
+    # Tìm vị trí tên (full name hoặc từng phần)
+    name_pos = ctx_low.find(name_low)
+    matched_name = name_low
+    if name_pos == -1:
+        for part in person_name.split():
+            if len(part) > 2 and part.lower() in ctx_low:
+                name_pos = ctx_low.find(part.lower())
+                matched_name = part.lower()
+                break
+    if name_pos == -1:
+        return False
+    # Chỉ check death keyword trong bán kính 300 ký tự quanh tên
+    window_start = max(0, name_pos - 300)
+    window_end = min(len(ctx_low), name_pos + len(matched_name) + 300)
+    window = ctx_low[window_start:window_end]
+    return any(kw in window for kw in DEATH_KEYWORDS)
 
 def force_death_answer_if_needed(answer, user_text, web_ctx):
+    """[FIX] Sửa câu trả lời nếu LLM nói 'còn sống' sai, khi context xác nhận đã mất."""
+    if not web_ctx or not web_ctx.strip():
+        return answer
     low_q = (user_text or "").lower()
     if "còn sống" not in low_q and "còn sống không" not in low_q and "còn sống ko" not in low_q:
         return answer
-    person = normalize_query(user_text)
+    person = extract_person_name(normalize_query(user_text))
     if not context_confirms_death(web_ctx, person):
         return answer
     low_a = (answer or "").lower()
@@ -151,7 +202,10 @@ REFUSAL_PHRASES = [
     "không đủ thông tin để trả lời",
 ]
 
-def is_likely_hallucination(answer, has_context, is_academic=False):
+SAFE_REFUSAL = "Tôi không có đủ thông tin để trả lời câu hỏi này một cách chắc chắn. Bạn kiểm chứng thêm trên báo hoặc Wikipedia nhé."
+
+def is_likely_hallucination(answer, has_context, is_academic=False, search_failed=False):
+    """[FIX] Bỏ qua guard khi search_failed (đã có warning minh bạch)."""
     if not answer:
         return True
     low = answer.lower().strip()
@@ -159,13 +213,13 @@ def is_likely_hallucination(answer, has_context, is_academic=False):
         return False
     if is_academic:
         return False
+    if search_failed:
+        return False  # Đã cảnh báo minh bạch, không cần chặn
     if not has_context:
         hedge_count = sum(1 for w in HEDGING_WORDS if w in low)
-        if hedge_count >= 2:
+        if hedge_count >= 3:  # [FIX] tăng từ 2 lên 3 để giảm false positive
             return True
     return False
-
-SAFE_REFUSAL = "Tôi không có đủ thông tin để trả lời câu hỏi này một cách chắc chắn. Bạn kiểm chứng thêm trên báo hoặc Wikipedia nhé."
 
 def get_current_stamp():
     today = date.today()
@@ -174,6 +228,8 @@ def get_current_stamp():
 def append_citation(answer, source_label):
     if not answer:
         return answer
+    if answer.strip() == SAFE_REFUSAL:
+        return answer  # Không gắn citation cho refusal
     if not source_label:
         source_label = "Kiến thức nền"
     stamp = get_current_stamp()
@@ -193,6 +249,7 @@ usage = {}
 user_modes = {}
 wiki_cache = {}
 tavily_cache = {}
+wikidata_cache = {}
 tavily_calls = 0
 tavily_cache_hits = 0
 last_msg_time = {}
@@ -207,6 +264,8 @@ stats = {
     "pdf_used": 0,
     "hallucination_blocked": 0,
     "citation_added": 0,
+    "wikidata_used": 0,
+    "search_failed": 0,
 }
 known_users = set()
 
@@ -257,7 +316,6 @@ def search_tavily(query):
         ts, result = tavily_cache[q]
         if time.time() - ts < 3600:
             tavily_cache_hits += 1
-            print(f"Tavily cache hit: {q}")
             return result
     try:
         tavily_calls += 1
@@ -288,6 +346,81 @@ def search_tavily(query):
         print("Lỗi Tavily:", e)
         return ""
 
+# [NEW] Wikidata - miễn phí, không key, giỏi entity resolution
+def search_wikidata(query):
+    q = query.lower().strip()
+    if q in wikidata_cache:
+        ts, result = wikidata_cache[q]
+        if time.time() - ts < 3600:
+            return result
+    for lang in ["vi", "en"]:
+        try:
+            url = "https://www.wikidata.org/w/api.php"
+            params = {
+                "action": "wbsearchentities",
+                "search": query,
+                "language": lang,
+                "format": "json",
+                "limit": 1,
+            }
+            r = SESSION.get(url, params=params, timeout=8,
+                            headers={"User-Agent": "PanamaBot/1.0"})
+            if r.status_code != 200:
+                continue
+            data = r.json()
+            hits = data.get("search", [])
+            if not hits:
+                continue
+            h = hits[0]
+            label = h.get("label", "")
+            desc = h.get("description", "")
+            if not label:
+                continue
+            result = f"{label}: {desc}" if desc else label
+            wikidata_cache[q] = (time.time(), result)
+            return result
+        except Exception as e:
+            print(f"Lỗi Wikidata ({lang}):", e)
+            continue
+    return ""
+
+# [NEW] Xây dựng danh sách query đa tầng
+def build_search_queries(text):
+    text = normalize_query(text)
+    noise = [
+        "còn sống không", "còn sống ko", "con song khong", "con song ko",
+        "còn sống hay mất", "con song hay mat", "còn sống",
+        "đã mất chưa", "da mat chua", "mất chưa", "mat chua",
+        "qua đời chưa", "qua doi chua", "từ trần chưa", "tu tran chua",
+        "chết chưa", "chet chua", "qua đời", "từ trần", "đã mất",
+        "là ai", "la ai", "ai là", "ai la", "của ai", "cua ai",
+        "ở đâu", "o dau", "nằm ở đâu", "nam o dau",
+        "bao nhiêu tuổi", "sinh năm nào", "sinh năm bao nhiêu",
+        "là gì", "la gi", "hiện tại", "hien tai", "mới nhất", "moi nhat",
+        "hôm nay", "hom nay", "cho t", "cho tôi", "cho toi",
+        "hỏi", "hoi", "vậy", "vay", "thế", "the", "rồi", "roi", "à", "a", "?",
+    ]
+    cleaned = text
+    for w in noise:
+        cleaned = re.sub(re.escape(w), "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+    queries = []
+    if cleaned:
+        queries.append(cleaned)
+        queries.append(cleaned + " tiểu sử")
+        queries.append(cleaned + " là ai")
+    if text.strip() and text.strip() not in queries:
+        queries.append(text.strip())
+
+    seen = set()
+    unique = []
+    for q in queries:
+        if q and q.lower() not in seen:
+            seen.add(q.lower())
+            unique.append(q)
+    return unique
+
 def is_context_relevant(ctx, query):
     if not ctx or not query:
         return False
@@ -298,8 +431,8 @@ def is_context_relevant(ctx, query):
     hits = sum(1 for w in query_words if w in ctx_lower)
     return hits >= 1
 
+# [FIX] get_web_context: Tavily 1 lần, Wikipedia đa query, Wikidata fallback
 def get_web_context(text):
-    text = normalize_query(text)
     low = (text or "").lower().strip()
     is_question = any(w in low for w in [
         "của ai", "của nước nào", "thuộc về", "thuộc nước nào", "thuộc tỉnh nào",
@@ -307,25 +440,44 @@ def get_web_context(text):
         "là ai", "ai là", "là gì", "là cái gì",
         "còn sống", "đã mất", "qua đời", "từ trần", "mất chưa", "chết chưa",
         "giá", "tỷ giá", "thời tiết", "hiện tại", "mới nhất", "hôm nay", "tin mới",
-        "quần đảo", "tỉnh", "thành phố", "đảo", "sông", "núi", "biển", "huyện", "xã", "địa danh"
+        "quần đảo", "tỉnh", "thành phố", "đảo", "sông", "núi", "biển", "huyện", "xã", "địa danh",
+        "sinh năm", "bao nhiêu tuổi"
     ])
     if not is_question and ("?" in low or "của" in low or "ở đâu" in low):
         is_question = True
     if not is_question:
         return ("", "")
-    q = (text or "").strip()
-    for w in ["còn sống không", "còn sống ko", "còn sống hay mất rồi", "còn sống hay mất", "đã mất chưa", "mất chưa", "qua đời chưa", "từ trần chưa", "chết chưa", "là ai", "ai là", "của ai", "của nước nào", "thuộc về", "thuộc nước nào", "ở đâu", "nằm ở đâu", "nằm ở", "là gì", "là cái gì", "hiện tại", "mới nhất", "?", "rồi", "vậy", "thế", "cho t", "cho tôi", "hỏi", "à", "vậy"]:
-        q = q.replace(w, "").strip()
-    if len(q) < 2:
-        q = (text or "").strip()
-    for query in [q, q + " là gì", q + " ở đâu"]:
-        ctx = search_tavily(query)
-        if ctx and is_context_relevant(ctx, q):
-            return (f"\n\nThông tin kiểm chứng từ Web real-time (phải dùng làm sự thật, không được bịa ngược lại):\n{ctx}\n", "Web real-time")
-    ctx = search_wikipedia(q)
-    if not ctx or not is_context_relevant(ctx, q):
+
+    queries = build_search_queries(text)
+    if not queries:
         return ("", "")
-    return (f"\n\nThông tin kiểm chứng từ Wikipedia / Web (phải dùng làm sự thật, không được bịa ngược lại):\n{ctx}\n", "Wikipedia")
+
+    primary = queries[0]
+
+    # 1. Tavily với query chính
+    ctx = search_tavily(primary)
+    if ctx and is_context_relevant(ctx, primary):
+        return (f"\n\nThông tin kiểm chứng từ Web real-time (phải dùng làm sự thật, không được bịa ngược lại):\n{ctx}\n", "Web real-time")
+
+    # 2. Wikipedia với query chính
+    ctx = search_wikipedia(primary)
+    if ctx and is_context_relevant(ctx, primary):
+        return (f"\n\nThông tin kiểm chứng từ Wikipedia (phải dùng làm sự thật, không được bịa ngược lại):\n{ctx}\n", "Wikipedia")
+
+    # 3. Wikipedia với các query phụ (miễn phí)
+    for q in queries[1:]:
+        ctx = search_wikipedia(q)
+        if ctx and is_context_relevant(ctx, q):
+            return (f"\n\nThông tin kiểm chứng từ Wikipedia (phải dùng làm sự thật, không được bịa ngược lại):\n{ctx}\n", "Wikipedia")
+
+    # 4. Wikidata (miễn phí, entity resolution)
+    for q in queries:
+        ctx = search_wikidata(q)
+        if ctx:
+            stats["wikidata_used"] += 1
+            return (f"\n\nThông tin kiểm chứng từ Wikidata (phải dùng làm sự thật, không được bịa ngược lại):\n{ctx}\n", "Wikidata")
+
+    return ("", "")
 
 def check_limit(user_id):
     today = str(date.today())
@@ -357,7 +509,13 @@ def clean_text(text):
     text = "\n".join(lines)
     while "\n\n\n" in text:
         text = text.replace("\n\n\n", "\n\n")
-    text = text.replace("Gemini", "Panama").replace("gemini", "Panama").replace("Google", "Panama").replace("OpenAI", "Panama").replace("ChatGPT", "Panama").replace("Claude", "Panama").replace("Groq", "Panama").replace("Tavily", "Panama").replace("DeepSeek", "Panama")
+    # [FIX] Anti-leak: chỉ chặn self-identification, không chặn factual mention
+    leak_pattern = re.compile(
+        r"(tôi|t|mình|em|bot)\s+(là|được tạo ra bởi|được phát triển bởi|chạy trên|sử dụng|dùng|xài)\s+"
+        r"(gemini|groq|google\s+ai|openai|chatgpt|claude|tavily|deepseek|llama|qwen|gpt)",
+        re.IGNORECASE
+    )
+    text = leak_pattern.sub(r"\1 là Panama", text)
     return text.strip()
 
 def split_text(text, limit=3500):
@@ -390,7 +548,7 @@ def split_text(text, limit=3500):
 
 def choose_system(chat_id, text):
     low = (text or "").lower().strip()
-    is_factual = any(w in low for w in ["là ai", "ai là", "còn sống", "đã mất", "qua đời", "từ trần", "bao nhiêu tuổi", "ở đâu", "của ai", "thuộc", "nằm ở", "là gì"])
+    is_factual = any(w in low for w in ["là ai", "ai là", "còn sống", "đã mất", "qua đời", "từ trần", "bao nhiêu tuổi", "ở đâu", "của ai", "thuộc", "nằm ở", "sinh năm"])
     if is_factual or (len(low.split()) <= 4 and "luận văn" not in low and "khung" not in low and "phân tích" not in low):
         return SYSTEM_SIMPLE, FORMAT_SIMPLE, "simple (hỏi fact, ưu tiên)"
     forced = user_modes.get(chat_id)
@@ -408,7 +566,6 @@ def choose_system(chat_id, text):
 # ============================================================
 
 def ask_gemini_38(prompt, system, format_note, is_academic):
-    """Gọi Gemini 3.8 Flash, dùng chung GEMINI_KEY."""
     models = [("v1beta", "gemini-3.8-flash")]
     max_tokens = 4000 if is_academic else 1200
     temp = 0.3 if is_academic else 0.2
@@ -427,7 +584,6 @@ def ask_gemini_38(prompt, system, format_note, is_academic):
                 stats["gemini_used"] += 1
                 return r.json()["candidates"][0]["content"]["parts"][0]["text"], None
             if r.status_code in [429, 404, 503]:
-                print(f"Con {m} bị {r.status_code}, chuyển sang con khác ngay")
                 continue
         except Exception as e:
             print(f"Lỗi model {ver}/{m}:", e)
@@ -435,7 +591,6 @@ def ask_gemini_38(prompt, system, format_note, is_academic):
     return None, "busy"
 
 def ask_gemini(prompt, system, format_note, is_academic):
-    """Gemini 3 Flash Preview - lớp fallback cuối cùng."""
     models = [("v1beta", "gemini-3-flash-preview")]
     max_tokens = 4000 if is_academic else 1200
     temp = 0.3 if is_academic else 0.2
@@ -453,7 +608,6 @@ def ask_gemini(prompt, system, format_note, is_academic):
                 stats["gemini_used"] += 1
                 return r.json()["candidates"][0]["content"]["parts"][0]["text"], None
             if r.status_code in [429, 404, 503]:
-                print(f"Con {m} bị {r.status_code}, chuyển sang con khác ngay")
                 continue
         except Exception as e:
             print(f"Lỗi model {ver}/{m}:", e)
@@ -462,12 +616,6 @@ def ask_gemini(prompt, system, format_note, is_academic):
 
 def ask_groq(prompt, system, format_note):
     if not GROQ_KEY:
-        print("Chưa có GROQ_API_KEY")
-        return None
-    low_p = prompt.lower()
-    is_fact_p = any(w in low_p for w in ["còn sống", "đã mất", "qua đời", "từ trần", "là ai", "ai là", "của ai", "ở đâu", "thuộc"])
-    if is_fact_p and "thông tin kiểm chứng" not in low_p:
-        print("Groq bị chặn: hỏi fact mà không có web_ctx")
         return None
     is_academic = "1. Đặt vấn đề" in system or "học thuật" in system.lower()
     temp = 0.3 if is_academic else 0.2
@@ -593,16 +741,16 @@ def stats_cmd(message):
         f"Tổng người dùng: {len(known_users)}\n"
         f"Tổng câu hỏi: {stats['total_questions']}\n"
         f"Tổng câu hôm nay: {total_today}\n"
-        f"Gemini 3.8 Flash đã chạy: {stats['gemini_38_used']} lần\n"
-        f"Gemini (tổng, gồm 3.8 và 3 Flash): {stats['gemini_used']} lần\n"
-        f"Groq đã chạy: {stats['groq_used']} lần\n"
-        f"Ảnh đã đọc: {stats['photo_used']}\n"
-        f"PDF đã đọc: {stats['pdf_used']}\n"
+        f"Gemini 3.8 Flash: {stats['gemini_38_used']} lần\n"
+        f"Gemini tổng: {stats['gemini_used']} lần\n"
+        f"Groq: {stats['groq_used']} lần\n"
+        f"Ảnh: {stats['photo_used']} | PDF: {stats['pdf_used']}\n"
         f"Ảo giác bị chặn: {stats['hallucination_blocked']}\n"
         f"Citation đã gắn: {stats['citation_added']}\n"
-        f"Tavily đã gọi: {tavily_calls} lần\n"
-        f"Tavily cache hit: {tavily_cache_hits} lần (tiết kiệm được)\n"
-        f"Số người bị ban: {len(banned_users)}"
+        f"Wikidata đã dùng: {stats['wikidata_used']}\n"
+        f"Search thất bại (fallback): {stats['search_failed']}\n"
+        f"Tavily gọi: {tavily_calls} | cache hit: {tavily_cache_hits}\n"
+        f"Bị ban: {len(banned_users)}"
     )
     bot.reply_to(message, txt)
 
@@ -744,15 +892,6 @@ def handle_document(message):
         is_academic = "academic" in mode_name
         user_req = message.caption or "Tóm tắt, sửa lỗi, phân tích file này"
         prompt = f"Người dùng gửi file {fname}, yêu cầu: {user_req}\n\nNội dung file:\n{text[:10000]}"
-        low_doc = (message.caption or "").lower()
-        is_death_doc = any(w in low_doc for w in ["còn sống", "đã mất", "qua đời", "từ trần", "là ai", "của ai", "ở đâu"])
-        if is_death_doc and "thông tin kiểm chứng" not in prompt.lower():
-            try:
-                bot.delete_message(chat_id, thinking.message_id)
-            except:
-                pass
-            bot.reply_to(message, "T không chắc thông tin này, cần kiểm chứng thêm trên báo / Wikipedia.")
-            return
         answer, err = ask_gemini_38(prompt, system, format_note, is_academic)
         if not answer:
             answer, err = ask_gemini(prompt, system, format_note, is_academic)
@@ -782,12 +921,14 @@ def handle_document(message):
         bot.reply_to(message, "Không đọc được file này, thử gửi lại.")
 
 # ============================================================
-# TEXT HANDLER - PHÂN BỔ API
+# TEXT HANDLER - FAIL-OPEN ARCHITECTURE
 # ============================================================
 
 @bot.message_handler(func=lambda m: True)
 def handle(message):
     if message.from_user.id in banned_users:
+        return
+    if not message.text or not message.text.strip():
         return
     now = time.time()
     last = last_msg_time.get(message.from_user.id, 0)
@@ -821,19 +962,24 @@ def handle(message):
     web_ctx, source_label = get_web_context(message.text or "")
 
     low_q = (message.text or "").lower()
-    is_fact_q = any(w in low_q for w in ["còn sống", "đã mất", "qua đời", "từ trần", "mất chưa", "chết chưa", "là ai", "ai là", "của ai", "ở đâu", "thuộc", "nằm ở", "là gì"])
+    is_fact_q = any(w in low_q for w in ["còn sống", "đã mất", "qua đời", "từ trần", "mất chưa", "chết chưa", "là ai", "ai là", "của ai", "ở đâu", "thuộc", "nằm ở", "sinh năm", "bao nhiêu tuổi"])
 
-    if is_fact_q and not web_ctx.strip():
-        stop_typing.set()
-        try:
-            bot.delete_message(chat_id, thinking.message_id)
-        except:
-            pass
-        bot.reply_to(message, "T không chắc thông tin về người / địa danh này, m kiểm tra lại chính tả rồi hỏi lại, hoặc kiểm chứng thêm trên báo / Wikipedia.")
-        return
+    # [FIX] FAIL-OPEN: không return khi search thất bại, chỉ cảnh báo
+    search_failed = bool(is_fact_q and not web_ctx.strip())
+    search_warning = ""
+    if search_failed:
+        stats["search_failed"] += 1
+        search_warning = (
+            "\n\n[LƯU Ý HỆ THỐNG]: Không tìm thấy dữ liệu kiểm chứng mới nhất cho câu hỏi này. "
+            "Hãy trả lời dựa trên kiến thức nền của bạn, nhưng BẮT BUỘC mở đầu bằng câu: "
+            "'Tôi không tìm thấy dữ liệu kiểm chứng mới nhất, nhưng theo thông tin tôi có:'. "
+            "Nếu bạn thực sự không biết, hãy nói thẳng là không biết. "
+            "TUYỆT ĐỐI KHÔNG bịa đặt chi tiết cụ thể (ngày sinh, chức vụ, con số) nếu không chắc chắn.\n"
+        )
 
+    # Death injection nếu context xác nhận đã mất
     if is_fact_q and web_ctx:
-        person = normalize_query(message.text or "")
+        person = extract_person_name(normalize_query(message.text or ""))
         if context_confirms_death(web_ctx, person):
             web_ctx += (
                 "\n\n[SỰ THẬT ĐÃ ĐƯỢC XÁC NHẬN TỪ DỮ LIỆU KIỂM CHỨNG]: "
@@ -843,20 +989,16 @@ def handle(message):
             )
             print(f"[DEATH INJECT] Đã tiêm chỉ thị đã mất cho: {person}")
 
-    prompt = "\n".join(history) + web_ctx
+    prompt = "\n".join(history) + web_ctx + search_warning
 
-    # ============================================================
-    # [PHÂN BỔ API]
-    # ============================================================
+    # Phân bổ API: Groq ưu tiên chat thường, Gemini cho academic
     if is_academic:
-        # Tác vụ học thuật: Gemini 3.8 Flash → Gemini 3 Flash Preview → Groq
         answer, err = ask_gemini_38(prompt, system, format_note, is_academic)
         if not answer:
             answer, err = ask_gemini(prompt, system, format_note, is_academic)
         if not answer:
             answer = ask_groq(prompt, system, format_note)
     else:
-        # Chat thường: Groq ưu tiên → Gemini 3.8 Flash → Gemini 3 Flash Preview
         answer = ask_groq(prompt, system, format_note)
         if not answer:
             answer, err = ask_gemini_38(prompt, system, format_note, is_academic)
@@ -872,13 +1014,17 @@ def handle(message):
         bot.reply_to(message, "Bot đang bận, đợi 1 phút gửi lại nhé.")
         return
 
-    if is_likely_hallucination(answer, has_context=bool(web_ctx.strip()), is_academic=is_academic):
+    if is_likely_hallucination(answer, has_context=bool(web_ctx.strip()), is_academic=is_academic, search_failed=search_failed):
         stats["hallucination_blocked"] += 1
         answer = SAFE_REFUSAL
         source_label = ""
 
     answer = force_death_answer_if_needed(answer, message.text or "", web_ctx)
     answer = clean_text(answer)
+
+    # [FIX] Citation phản ánh đúng nguồn thực tế
+    if search_failed and not source_label:
+        source_label = "Kiến thức nền (chưa kiểm chứng real-time)"
     answer = append_citation(answer, source_label)
     stats["citation_added"] += 1
 
