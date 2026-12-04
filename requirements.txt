@@ -2,4 +2,3 @@ pyTelegramBotAPI
 requests
 PyMuPDF
 python-dotenv
-beautifulsoup4
